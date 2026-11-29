@@ -454,11 +454,11 @@ For tests, jOOQ classes are generated from the migrated schema into
 The changelog is the artifact; these are the versions it is built and tested
 against:
 
-| Component | Versions |
-|---|---|
+| Component  | Versions                                                                                                         |
+|------------|------------------------------------------------------------------------------------------------------------------|
 | PostgreSQL | 16, 17, 18, 19 (CI runs the suite against `postgres:16-alpine` … `postgres:19-alpine`; releases are built on 17) |
-| Liquibase | 5.0.x (built against 5.0.4) |
-| Java | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java) |
+| Liquibase  | 5.0.x (built against 5.0.4)                                                                                      |
+| Java       | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java)                      |
 
 There is no `CHANGELOG.md`: the [GitHub
 Releases](https://github.com/eyupmiduck/ddl_utils/releases) are the changelog.

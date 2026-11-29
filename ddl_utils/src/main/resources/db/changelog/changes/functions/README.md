@@ -197,7 +197,7 @@ i_schema_name ddl_utils.non_null_text
 i_table_name  ddl_utils.non_null_text
 RETURNS TABLE
 (ddl_lock_timeout integer, sleep_time integer, statement_duration integer,
- source text, warnings text[])
+    source text, warnings text [])
 ```
 
 `STABLE`, `SECURITY INVOKER`. Returns the effective settings, the level that
@@ -212,8 +212,8 @@ i_dry_run                ddl_utils.non_null_boolean DEFAULT true
 i_include_missing_schemas ddl_utils.non_null_boolean DEFAULT false
 RETURNS TABLE
 (level text, schema_name text, table_name text,
-               ddl_lock_timeout integer, sleep_time integer,
-               statement_duration integer, action text)
+    ddl_lock_timeout integer, sleep_time integer,
+    statement_duration integer, action text)
 ```
 
 `SECURITY DEFINER`, with a pinned `search_path`. Reports orphan candidates by
