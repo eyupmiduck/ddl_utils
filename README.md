@@ -22,7 +22,8 @@ PostgreSQL acquires an `ACCESS EXCLUSIVE` lock for almost every `ALTER TABLE`
 subcommand — **including metadata-only operations** like `ADD COLUMN`,
 `DROP COLUMN`, or `SET DEFAULT`. Many developers assume a metadata change is
 cheap and lock-free because it does not rewrite the table (PostgreSQL 11+
-avoids the rewrite for constant defaults), but the lock is still exclusive and
+avoids the rewrite for non-volatile defaults, so `now()` is fine but `random()`
+forces one), but the lock is still exclusive and
 still has to wait for every in-flight reader and writer to finish.
 
 Worse, once an `ACCESS EXCLUSIVE` request is *waiting*, it blocks new readers

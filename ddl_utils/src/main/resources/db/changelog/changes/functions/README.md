@@ -281,7 +281,7 @@ over the matching `ddl_utils_lib` helpers (same names).
 All are `SECURITY INVOKER` and resolve the settings via `get_lock_settings`.
 All are metadata-only (no scan or rewrite) except `set_not_null`, which
 ordinarily scans the table under `ACCESS EXCLUSIVE` unless a valid `CHECK`
-constraint proves the column non-null; the `ddl_utils.set_not_null` procedure
+constraint proves the column non-null; the `ddl_utils.ensure_not_null` procedure
 composes that scan-avoiding sequence.
 
 ### Constraints and tables
@@ -833,7 +833,7 @@ RETURNS void
 `SECURITY INVOKER`. Sets `NOT NULL` in a single `ALTER TABLE`. This is **not**
 metadata-only: unless a valid `CHECK` constraint already proves the column
 non-null, PostgreSQL scans the table under `ACCESS EXCLUSIVE`. The
-`ddl_utils.set_not_null` procedure is the scan-avoiding, resumable form.
+`ddl_utils.ensure_not_null` procedure is the scan-avoiding, resumable form.
 
 ### `ddl_utils_lib.set_column_storage(i_schema_name, i_table_name, i_column_name, i_storage, settings...)`
 
