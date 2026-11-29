@@ -38,13 +38,11 @@ BEGIN
     END IF;
 
     RETURN QUERY
-        WITH candidates AS (
-            SELECT o.level, o.schema_name, o.table_name
-            FROM ddl_utils.lock_settings_orphans AS o
-            WHERE (o.level = 'table'
-                AND (i_include_missing_schemas::boolean OR o.schema_exists))
-               OR (o.level = 'schema' AND i_include_missing_schemas::boolean)
-        ),
+        WITH candidates AS (SELECT o.level, o.schema_name, o.table_name
+                            FROM ddl_utils.lock_settings_orphans AS o
+                            WHERE (o.level = 'table'
+                                AND (i_include_missing_schemas::boolean OR o.schema_exists))
+                               OR (o.level = 'schema' AND i_include_missing_schemas::boolean)),
              deleted_tables AS (
                  DELETE FROM ddl_utils.table_lock_settings AS t
                      USING candidates AS c
@@ -52,17 +50,15 @@ BEGIN
                          AND t.schema_name = c.schema_name
                          AND t.table_name = c.table_name
                      RETURNING t.schema_name, t.table_name, t.ddl_lock_timeout,
-                         t.sleep_time, t.statement_duration
-             ),
+                         t.sleep_time, t.statement_duration),
              deleted_schemas AS (
                  DELETE FROM ddl_utils.schema_lock_settings AS s
                      USING candidates AS c
                      WHERE c.level = 'schema'
                          AND s.schema_name = c.schema_name
                      RETURNING s.schema_name, s.ddl_lock_timeout, s.sleep_time,
-                         s.statement_duration
-             )
-        SELECT 'table'::text AS level,
+                         s.statement_duration)
+        SELECT 'table'::text   AS level,
                dt.schema_name,
                dt.table_name,
                dt.ddl_lock_timeout,
