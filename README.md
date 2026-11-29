@@ -67,7 +67,7 @@ gets through between attempts.
 
 ```sql
 -- bounded wait: fails fast after 250 ms and retries, rather than hanging
-SELECT ddl_utils_lib.add_column('public', 'orders', 'note', 'text', true, NULL, 250, 500, 30000);
+SELECT ddl_utils_lib.add_column('public', 'orders', 'note', 'text', true, 250, 500, 30000);
 ```
 
 The three settings are:
@@ -404,7 +404,7 @@ SELECT ddl_utils_lib.validate_constraint('public', 'orders', 'orders_note_presen
 SELECT ddl_utils.add_primary_key_using_index('public', 'orders', 'orders_pkey', 'orders_id_idx');
 
 -- or call the explicit-settings helpers in ddl_utils_lib
-SELECT ddl_utils_lib.add_column('public', 'orders', 'note', 'text', true, NULL, 250, 500, 30000);
+SELECT ddl_utils_lib.add_column('public', 'orders', 'note', 'text', true, 250, 500, 30000);
 ```
 
 `ddl_utils_lib.alter_table` builds the statement the structured helpers need
@@ -418,8 +418,53 @@ Callers are expected to hold the privileges they would need to run the SQL
 directly — the helpers are a convenience for lock handling, not a privilege
 boundary.
 
+### Calling the multi-step procedures from Liquibase and Java
+
+`ensure_*` procedures commit between steps, so Liquibase must not wrap the
+`CALL` in its own transaction. Use one `runInTransaction="false"` changeset per
+call, with the `CALL` as the changeset's only statement:
+
+```xml
+<changeSet id="orders-note-not-null" author="you" runInTransaction="false">
+    <sql>CALL ddl_utils.ensure_not_null('public', 'orders', 'note');</sql>
+</changeSet>
+```
+
+From Java, call the same procedure through the generated jOOQ `Routines` class
+outside a transaction (`CALL` inside `dsl.transaction(...)`, or plain JDBC with
+autocommit off, raises `2D000 invalid transaction termination`):
+
+```java
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import org.jooq.DSLContext;
+
+void makeNoteNotNull(DSLContext dsl) {
+    Routines.ensureNotNull(dsl.configuration(), "public", "orders", "note");
+}
+```
+
+`Routines` also has `ensureCheckConstraint` and `ensureForeignKey`; pass the
+column arrays as `String[]` (the generated parameter type is `Object`).
+
 For tests, jOOQ classes are generated from the migrated schema into
 `target/generated-sources/jooq`.
+
+## Compatibility and releases
+
+The changelog is the artifact; these are the versions it is built and tested
+against:
+
+| Component | Versions |
+|---|---|
+| PostgreSQL | 16, 17, 18, 19 (CI runs the suite against `postgres:16-alpine` … `postgres:19-alpine`; releases are built on 17) |
+| Liquibase | 5.0.x (built against 5.0.4) |
+| Java | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java) |
+
+There is no `CHANGELOG.md`: the [GitHub
+Releases](https://github.com/eyupmiduck/ddl_utils/releases) are the changelog.
+Each `v<major>.<minor>.<patch>` tag publishes the artifact to GitHub Packages
+and opens a Release whose notes list the pull requests merged since the previous
+tag.
 
 ## Requirements
 

@@ -31,6 +31,21 @@ class AddColumnTest extends SingleTableTest {
     }
 
     /**
+     * The optional {@code i_default_value} can be omitted: the SQL-level default
+     * applies, so the column is added with no DEFAULT clause.
+     */
+    @Test
+    void addsColumnWhenDefaultArgumentOmitted() {
+        dsl.execute("SELECT ddl_utils_lib.add_column('" + PUBLIC_SCHEMA + "', '" + target()
+                + "', 'note', 'text', true, " + DDL_LOCK_TIMEOUT + ", " + SLEEP_TIME + ", "
+                + STATEMENT_DURATION + ")");
+
+        assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "note"));
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+        assertNoColumnDefault(PUBLIC_SCHEMA, target(), "note");
+    }
+
+    /**
      * Adds a column with a default SQL expression, which becomes the column
      * default.
      */
@@ -115,9 +130,9 @@ class AddColumnTest extends SingleTableTest {
     @Test
     void rejectsNullTextArguments() {
         assertDomainViolation(() -> Routines.addColumn(dsl.configuration(),
-                null, target(), "note", "text", true, null, 100, 100, 1000));
+                null, target(), "note", "text", true, 100, 100, 1000, null));
         assertDomainViolation(() -> Routines.addColumn(dsl.configuration(),
-                PUBLIC_SCHEMA, null, "note", "text", true, null, 100, 100, 1000));
+                PUBLIC_SCHEMA, null, "note", "text", true, 100, 100, 1000, null));
         assertDomainViolation(() -> addColumn(null, "text", true, null, 100, 100, 1000));
         assertDomainViolation(() -> addColumn("note", null, true, null, 100, 100, 1000));
     }
@@ -161,6 +176,6 @@ class AddColumnTest extends SingleTableTest {
     private void addColumn(String column, String type, Boolean nullable, String defaultValue,
                            Integer lockTimeout, Integer sleepTime, Integer duration) {
         Routines.addColumn(dsl.configuration(), PUBLIC_SCHEMA, target(), column, type, nullable,
-                defaultValue, lockTimeout, sleepTime, duration);
+                lockTimeout, sleepTime, duration, defaultValue);
     }
 }
