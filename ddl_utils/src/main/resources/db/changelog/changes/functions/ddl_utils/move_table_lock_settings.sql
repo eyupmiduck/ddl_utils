@@ -13,6 +13,14 @@ DECLARE
     l_source_exists      boolean;
     l_destination_exists boolean;
 BEGIN
+    -- A same-name move is a true no-op: PostgreSQL accepts RENAME TO the same
+    -- name, and the DELETE + INSERT below would rewrite the row and reset
+    -- updated_at even though nothing moved. Return before the existence
+    -- queries so the no-op costs no catalog work.
+    IF i_table_name = i_new_table_name THEN
+        RETURN;
+    END IF;
+
     -- The two existence checks only decide whether the replacement NOTICE is
     -- accurate. They are best-effort: a concurrent change after them cannot
     -- make the statement below wrong, only the notice stale.
@@ -24,13 +32,6 @@ BEGIN
                                     FROM ddl_utils.table_lock_settings
                                     WHERE schema_name = i_schema_name
                                       AND table_name = i_new_table_name);
-
-    -- A same-name move is a true no-op: PostgreSQL accepts RENAME TO the same
-    -- name, and the DELETE + INSERT below would rewrite the row and reset
-    -- updated_at even though nothing moved.
-    IF i_table_name = i_new_table_name THEN
-        RETURN;
-    END IF;
 
     -- A missing source row makes the move a no-op, so a pre-existing
     -- destination row is not replaced and must not be reported as replaced.

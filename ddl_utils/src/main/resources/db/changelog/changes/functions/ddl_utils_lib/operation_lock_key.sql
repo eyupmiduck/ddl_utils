@@ -10,15 +10,18 @@ AS
 $$
 BEGIN
     -- Sort the keys so a caller cannot deadlock itself by supplying the same
-    -- relations in the opposite order (reciprocal foreign-key calls). The
-    -- context and each key are quoted by the caller; '|' is a literal
-    -- separator because the context values are fixed routine names.
+    -- relations in the opposite order (reciprocal foreign-key calls). The keys
+    -- are encoded as a JSON array rather than joined with '|': a separator
+    -- character inside a context or key could otherwise make two different
+    -- inputs produce the same string, and therefore the same lock. Sorting
+    -- uses the "C" collation so the key does not depend on the database locale.
     RETURN pg_catalog.hashtextextended(
-            i_context || '|' || pg_catalog.array_to_string(
+            pg_catalog.jsonb_build_array(
+                    i_context,
                     ARRAY(SELECT t.key
                           FROM pg_catalog.unnest(i_keys) AS t(key)
-                          ORDER BY t.key),
-                    '|'),
+                          ORDER BY t.key COLLATE "C")
+            )::text,
             0);
 END;
 $$;

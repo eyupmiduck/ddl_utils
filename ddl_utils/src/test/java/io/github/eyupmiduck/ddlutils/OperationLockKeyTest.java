@@ -26,6 +26,18 @@ class OperationLockKeyTest extends PostgresTestBase {
     }
 
     /**
+     * The keys are encoded unambiguously, so a separator character inside a
+     * context or key cannot make two different inputs produce the same lock.
+     * With the old {@code |}-joined encoding these two calls collided.
+     */
+    @Test
+    void doesNotCollideAcrossSeparatorCharacters() {
+        assertNotEquals(
+                operationLockKey("ddl_utils.test|extra", "public.a"),
+                operationLockKey("ddl_utils.test", "extra", "public.a"));
+    }
+
+    /**
      * The context and the keys are all part of the key, so different operations
      * or tables do not serialize against each other.
      */
