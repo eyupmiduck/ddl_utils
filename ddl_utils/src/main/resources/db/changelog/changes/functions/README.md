@@ -38,6 +38,24 @@ up), `sleep_time` (ms between retries) and `statement_duration` (ms budget for
 acquiring the lock). The `ddl_utils.lock_settings` composite type holds the same
 three fields; the lock-aware wrappers read `get_lock_settings` into it.
 
+### Which operations keep the lock after it is acquired
+
+The settings bound lock acquisition only: once a statement holds its locks it
+runs to completion. These helpers can therefore hold a heavy lock for a scan or
+rewrite inside one call, and a partitioned parent multiplies that across every
+partition. The top-level
+[README](../../../../../../../../README.md#what-the-bounded-wait-does-not-cover)
+has the same table with the full rationale. The routines deliberately never set
+`statement_timeout`: callers that need a hard execution cap set it themselves.
+
+| Call | Lock held after acquisition | Why |
+|---|---|---|
+| `add_identity` | `ACCESS EXCLUSIVE` on the table | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`. |
+| `set_not_null` | `ACCESS EXCLUSIVE` on the table | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`. |
+| `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite. |
+| `validate_constraint` | `SHARE UPDATE EXCLUSIVE` on the table, plus `SHARE ROW EXCLUSIVE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on the altered table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table with that table's settings. |
+| any of the above on a partitioned parent | `ACCESS EXCLUSIVE` on each partition | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](../procedures/README.md) for the procedure details. |
+
 ## `ddl_utils`
 
 ### `ddl_utils.get_database_lock_settings()`
