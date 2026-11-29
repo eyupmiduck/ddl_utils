@@ -1,5 +1,5 @@
 CREATE VIEW ddl_utils.lock_settings_orphans AS
-SELECT 'table'::text       AS level, -- noqa: LT09, LT01
+SELECT 'table'::text       AS level,         -- noqa: LT09, LT01
        t.schema_name,
        t.table_name,
        t.ddl_lock_timeout,
