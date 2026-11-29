@@ -68,10 +68,10 @@ REVOKE EXECUTE ON FUNCTION ddl_utils_lib.add_column(
     ddl_utils.non_null_text,
     ddl_utils.non_null_text,
     ddl_utils.non_null_boolean,
-    text,
     ddl_utils.non_negative_integer,
     ddl_utils.non_negative_integer,
-    ddl_utils.non_negative_integer
+    ddl_utils.non_negative_integer,
+    text
     ) FROM public;
 GRANT EXECUTE ON FUNCTION ddl_utils_lib.add_column(
     ddl_utils.non_null_text,
@@ -79,10 +79,10 @@ GRANT EXECUTE ON FUNCTION ddl_utils_lib.add_column(
     ddl_utils.non_null_text,
     ddl_utils.non_null_text,
     ddl_utils.non_null_boolean,
-    text,
     ddl_utils.non_negative_integer,
     ddl_utils.non_negative_integer,
-    ddl_utils.non_negative_integer
+    ddl_utils.non_negative_integer,
+    text
     ) TO ddl_utils_caller;
 REVOKE EXECUTE ON FUNCTION ddl_utils_lib.add_columns(
     ddl_utils.non_null_text,

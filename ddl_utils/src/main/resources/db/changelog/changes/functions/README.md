@@ -197,7 +197,7 @@ i_schema_name ddl_utils.non_null_text
 i_table_name  ddl_utils.non_null_text
 RETURNS TABLE
 (ddl_lock_timeout integer, sleep_time integer, statement_duration integer,
- source text, warnings text[])
+    source text, warnings text [])
 ```
 
 `STABLE`, `SECURITY INVOKER`. Returns the effective settings, the level that
@@ -212,8 +212,8 @@ i_dry_run                ddl_utils.non_null_boolean DEFAULT true
 i_include_missing_schemas ddl_utils.non_null_boolean DEFAULT false
 RETURNS TABLE
 (level text, schema_name text, table_name text,
-               ddl_lock_timeout integer, sleep_time integer,
-               statement_duration integer, action text)
+    ddl_lock_timeout integer, sleep_time integer,
+    statement_duration integer, action text)
 ```
 
 `SECURITY DEFINER`, with a pinned `search_path`. Reports orphan candidates by
@@ -759,7 +759,7 @@ top-level comma.
 
 ###
 
-`ddl_utils_lib.add_column(i_schema_name, i_table_name, i_column_name, i_column_type, i_nullable, i_default_value, i_ddl_lock_timeout, i_sleep_time, i_statement_duration)`
+`ddl_utils_lib.add_column(i_schema_name, i_table_name, i_column_name, i_column_type, i_nullable, i_ddl_lock_timeout, i_sleep_time, i_statement_duration [, i_default_value])`
 
 ```sql
 i_schema_name        ddl_utils.non_null_text
@@ -767,15 +767,18 @@ i_table_name         ddl_utils.non_null_text
 i_column_name        ddl_utils.non_null_text
 i_column_type        ddl_utils.non_null_text
 i_nullable           ddl_utils.non_null_boolean
-i_default_value      text
 i_ddl_lock_timeout   ddl_utils.non_negative_integer
 i_sleep_time         ddl_utils.non_negative_integer
 i_statement_duration ddl_utils.non_negative_integer
+i_default_value      text DEFAULT NULL
 RETURNS void
 ```
 
 `SECURITY INVOKER`. Single-column convenience over `ddl_utils_lib.add_columns`
-with explicit lock settings. A NULL `i_default_value` means no `DEFAULT` clause.
+with explicit lock settings. A NULL `i_default_value` means no `DEFAULT` clause,
+and it is optional because it is the last parameter: PostgreSQL rejects a
+defaulted input parameter that is followed by one without a default, so a
+defaulted argument can only be appended.
 
 ###
 
