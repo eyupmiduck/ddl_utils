@@ -42,7 +42,8 @@ class OperationLockKeyTest extends PostgresTestBase {
      * or tables do not serialize against each other.
      */
     @Test
-    void dependsOnContextAndEveryKey() {        assertNotEquals(
+    void dependsOnContextAndEveryKey() {
+        assertNotEquals(
                 operationLockKey("ddl_utils.ensure_not_null", "public.a", "id"),
                 operationLockKey("ddl_utils.ensure_check_constraint", "public.a", "id"));
         assertNotEquals(

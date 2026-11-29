@@ -6,17 +6,11 @@ import org.jooq.Result;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.util.Arrays;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.TreeSet;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Verifies that the routine documentation tracks the routines the changelog
@@ -31,7 +25,9 @@ class RoutineDocsDriftTest extends PostgresTestBase {
     private static final String FUNCTIONS_README = "db/changelog/changes/functions/README.md";
     private static final String PROCEDURES_README = "db/changelog/changes/procedures/README.md";
 
-    /** Matches a routine reference such as {@code ddl_utils_lib.add_column(...)}. */
+    /**
+     * Matches a routine reference such as {@code ddl_utils_lib.add_column(...)}.
+     */
     private static final Pattern ROUTINE_HEADING =
             Pattern.compile("\\b(ddl_utils(?:_lib)?\\.[a-z0-9_]+)\\(([^)]*)\\)");
 
@@ -43,6 +39,25 @@ class RoutineDocsDriftTest extends PostgresTestBase {
             JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
             WHERE n.nspname IN ('ddl_utils', 'ddl_utils_lib')
             """;
+
+    /**
+     * Splits a heading's argument list into names. Returns {@code null} for the
+     * abbreviated {@code settings...} form, which names the explicit tail only in
+     * prose.
+     *
+     * @param arguments the text between the heading's parentheses
+     * @return the argument names, or {@code null} when abbreviated
+     */
+    private static List<String> documentedArguments(String arguments) {
+        if (arguments.contains("...")) {
+            return null;
+        }
+        return Arrays.stream(arguments.replace("[", "").replace("]", "").split(","))
+                .map(String::strip)
+                .filter(argument -> !argument.isEmpty())
+                .map(argument -> argument.split("\\s+")[0])
+                .toList();
+    }
 
     /**
      * Every function the changelog creates has a heading in the functions README
@@ -94,7 +109,7 @@ class RoutineDocsDriftTest extends PostgresTestBase {
      *
      * @param resource the classpath resource of the README
      * @return routine name to argument names, or to {@code null} when the heading
-     *         abbreviates the settings tail
+     * abbreviates the settings tail
      * @throws IOException if the resource cannot be read
      */
     private Map<String, List<String>> documentedRoutines(String resource) throws IOException {
@@ -124,25 +139,6 @@ class RoutineDocsDriftTest extends PostgresTestBase {
         }
         assertTrue(routines.size() > 0, () -> "no routine headings found in " + resource);
         return routines;
-    }
-
-    /**
-     * Splits a heading's argument list into names. Returns {@code null} for the
-     * abbreviated {@code settings...} form, which names the explicit tail only in
-     * prose.
-     *
-     * @param arguments the text between the heading's parentheses
-     * @return the argument names, or {@code null} when abbreviated
-     */
-    private static List<String> documentedArguments(String arguments) {
-        if (arguments.contains("...")) {
-            return null;
-        }
-        return Arrays.stream(arguments.replace("[", "").replace("]", "").split(","))
-                .map(String::strip)
-                .filter(argument -> !argument.isEmpty())
-                .map(argument -> argument.split("\\s+")[0])
-                .toList();
     }
 
     private Map<String, List<String>> catalogRoutines(String kind) {

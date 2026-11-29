@@ -425,6 +425,7 @@ boundary.
 call, with the `CALL` as the changeset's only statement:
 
 ```xml
+
 <changeSet id="orders-note-not-null" author="you" runInTransaction="false">
     <sql>CALL ddl_utils.ensure_not_null('public', 'orders', 'note');</sql>
 </changeSet>

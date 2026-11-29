@@ -21,7 +21,7 @@ BEGIN
                     ARRAY(SELECT t.key
                           FROM pg_catalog.unnest(i_keys) AS t(key)
                           ORDER BY t.key COLLATE "C")
-                )::text,
+            )::text,
             0);
 END;
 $$;
