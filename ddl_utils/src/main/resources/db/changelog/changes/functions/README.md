@@ -706,8 +706,10 @@ RETURNS bigint
 `STABLE`, `SECURITY INVOKER`. Builds a deterministic advisory-lock key from a
 routine context and its quoted identifier keys. The keys are sorted, so
 `ensure_foreign_key(A -> B)` and `ensure_foreign_key(B -> A)` use the same lock
-and cannot deadlock on the two table locks. Tests use it to compute the same key
-the procedure waits on.
+and cannot deadlock on the two table locks. The context and keys are encoded as
+a JSON array, so a separator character inside either cannot alias two different
+inputs to the same key. Tests use it to compute the same key the procedure waits
+on.
 
 ### `ddl_utils_lib.acquire_operation_lock(i_context, i_keys)`
 
@@ -1019,7 +1021,7 @@ RETURNS void
 same settings (this helper has one settings set; use
 `ddl_utils.add_foreign_key` for per-table settings), then adds a foreign key as
 `NOT VALID` (no scan). The two column arrays must be non-empty and of equal
-length; blank names are rejected with `22023`.
+length; blank names and duplicate names are rejected with `22023`.
 
 ###
 

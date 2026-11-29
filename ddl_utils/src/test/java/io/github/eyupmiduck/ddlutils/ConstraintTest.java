@@ -5,7 +5,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -180,6 +182,31 @@ class ConstraintTest extends PostgresTestBase {
                 () -> addForeignKey("fk_parent", new String[]{"  "}, REFERENCED, new String[]{"id"}));
         assertSqlState("22023",
                 () -> addForeignKey("fk_parent", new String[]{"parent_id"}, REFERENCED, new String[]{"\t"}));
+    }
+
+    /**
+     * add_foreign_key rejects duplicate columns on either side with its own
+     * invalid-parameter error, instead of letting PostgreSQL fail with a
+     * generic duplicate-column error. {@code ensure_foreign_key} raises the
+     * same 22023.
+     */
+    @Test
+    void rejectsDuplicateForeignKeyColumns() {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + REFERENCED + " ADD COLUMN code int");
+
+        Exception sourceDuplicate = assertThrows(Exception.class, () -> addForeignKey(
+                "fk_parent", new String[]{"parent_id", "parent_id"}, REFERENCED,
+                new String[]{"id", "code"}));
+        assertEquals("22023", sqlState(sourceDuplicate));
+        assertTrue(sourceDuplicate.getMessage().contains("must not contain duplicates"),
+                () -> "the error should name the duplicate rejection: " + sourceDuplicate.getMessage());
+
+        Exception referencedDuplicate = assertThrows(Exception.class, () -> addForeignKey(
+                "fk_parent", new String[]{"parent_id", "value"}, REFERENCED,
+                new String[]{"id", "id"}));
+        assertEquals("22023", sqlState(referencedDuplicate));
+        assertTrue(referencedDuplicate.getMessage().contains("must not contain duplicates"),
+                () -> "the error should name the duplicate rejection: " + referencedDuplicate.getMessage());
     }
 
     /**

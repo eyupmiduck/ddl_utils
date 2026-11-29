@@ -55,6 +55,19 @@ BEGIN
             i_context => 'ddl_utils_lib.add_foreign_key',
             i_label => 'referenced column name');
 
+    -- PostgreSQL requires a foreign key's column lists to name distinct
+    -- columns. Reject a repeat here, where the routine can be named, rather
+    -- than letting ADD CONSTRAINT fail with a generic duplicate-column error;
+    -- ddl_utils.ensure_foreign_key raises the same 22023.
+    IF pg_catalog.cardinality(i_column_names) <> (SELECT pg_catalog.count(DISTINCT name)
+                                                  FROM pg_catalog.unnest(i_column_names) AS t(name))
+        OR pg_catalog.cardinality(i_referenced_column_names) <>
+           (SELECT pg_catalog.count(DISTINCT name)
+            FROM pg_catalog.unnest(i_referenced_column_names) AS t(name)) THEN
+        RAISE EXCEPTION 'ddl_utils_lib.add_foreign_key: column lists must not contain duplicates'
+            USING ERRCODE = '22023';
+    END IF;
+
     l_columns := ddl_utils_lib.quote_identifiers(i_values => i_column_names);
     l_referenced_columns := ddl_utils_lib.quote_identifiers(
             i_values => i_referenced_column_names);
