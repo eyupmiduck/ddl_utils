@@ -1,6 +1,5 @@
 CREATE VIEW ddl_utils.lock_settings_orphans AS
-SELECT
-'table'::text AS level,
+SELECT 'table'::text       AS level,         -- noqa: LT09, LT01
        t.schema_name,
        t.table_name,
        t.ddl_lock_timeout,
@@ -8,7 +7,7 @@ SELECT
        t.statement_duration,
        (n.oid IS NOT NULL) AS schema_exists,
        (c.oid IS NOT NULL) AS relation_exists,
-       c.relkind::text AS relation_kind,
+       c.relkind::text     AS relation_kind, -- noqa: LT01
        t.created_at,
        t.updated_at
 FROM ddl_utils.table_lock_settings AS t
@@ -18,8 +17,7 @@ FROM ddl_utils.table_lock_settings AS t
 WHERE c.oid IS NULL
    OR c.relkind NOT IN ('r', 'p')
 UNION ALL
-SELECT
-'schema'::text,
+SELECT 'schema'::text, -- noqa: LT09
        s.schema_name,
        NULL::text,
        s.ddl_lock_timeout,
