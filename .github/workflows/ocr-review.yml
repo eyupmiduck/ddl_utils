@@ -2,12 +2,14 @@ name: OpenCodeReview PR Review
 
 # Use pull_request_target instead of pull_request so Secrets are available
 # for PRs from forks. This is safe because OCR only reads the diff and does
-# not execute any code from the PR.
+# not execute any code from the PR. GitHub blocks pull_request_target by
+# default for affected public repositories since 2026-12-02; allow it
+# explicitly in the repository's Actions event policy.
 on:
-  pull_request_target:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] OCR reads the diff, never runs PR code
     types:
       - opened
-  issue_comment:
+  issue_comment: # zizmor: ignore[dangerous-triggers] only authorized /open-code-review comments run
     types:
       - created
 

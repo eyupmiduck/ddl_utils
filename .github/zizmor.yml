@@ -1,0 +1,13 @@
+# zizmor configuration. Every suppression must say why; prefer fixing a finding
+# over adding an entry here.
+#
+# obfuscation in ocr-review.yml: the `/open-code-review` command match accepts a
+# trailing newline or carriage return, and a GitHub expression string literal
+# does not process escapes ('\n' is a backslash and an 'n'). fromJSON('"\n"') is
+# the only way to produce a real newline inside the expression, so the construct
+# is deliberate. The alternative - writing the literal newline into the folded
+# block scalar - would break the expression's YAML.
+rules:
+  obfuscation:
+    ignore:
+      - ocr-review.yml
