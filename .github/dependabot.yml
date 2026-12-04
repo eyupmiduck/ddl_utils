@@ -40,6 +40,11 @@ updates:
     # cannot resolve.
     ignore:
       - dependency-name: "io.github.eyupmiduck:liquibase-validation"
+    # Wait a week before offering a new release, so a compromised or quickly
+    # yanked upstream version is more likely to be caught by the ecosystem
+    # before it reaches CI. Security updates are not delayed.
+    cooldown:
+      default-days: 7
     groups:
       maven-minor-patch:
         patterns:
@@ -65,6 +70,9 @@ updates:
       - eyupmiduck
     commit-message:
       prefix: deps
+    # Same week-long cooldown as the Maven ecosystem above.
+    cooldown:
+      default-days: 7
     groups:
       github-actions-minor-patch:
         patterns:
