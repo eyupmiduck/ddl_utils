@@ -53,6 +53,17 @@ class HasUnquotedTokenTest extends PostgresTestBase {
     }
 
     /**
+     * A dollar sign after an identifier-continuation character is part of the
+     * identifier, so a {@code $tag$} or {@code $$} suffix does not open a
+     * dollar-quoted literal and the following separator remains in code state.
+     */
+    @Test
+    void doesNotTreatDollarQuoteAfterIdentifierAsLiteral() {
+        assertTrue(hasUnquotedToken("a$q$;", new String[]{";"}, false));
+        assertTrue(hasUnquotedToken("a$$;", new String[]{";"}, false));
+    }
+
+    /**
      * The top-level flag limits a token to bracket depth 0 while still skipping
      * it (rather than treating it as a separator) inside a nested group.
      */

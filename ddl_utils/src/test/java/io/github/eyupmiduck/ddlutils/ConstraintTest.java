@@ -81,6 +81,21 @@ class ConstraintTest extends PostgresTestBase {
     }
 
     /**
+     * A dollar-quote suffix on a referenced column identifier does not open a
+     * dollar-quoted literal in the scanner: the comment marker before the
+     * trailing {@code NOT VALID} cannot hide from the guard, so the expression is
+     * rejected and no constraint is created.
+     */
+    @Test
+    void rejectsCommentHiddenBehindIdentifierDollarSuffixInCheckExpression() {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD COLUMN \"c$q$\" int");
+
+        assertSqlState("22023", () -> addCheckConstraint("frag_ck", "c$q$ IS NOT NULL)--"));
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "frag_ck"));
+    }
+
+    /**
      * A comma nested in a parenthesised list is a legitimate CHECK expression,
      * not a second ALTER TABLE action.
      */

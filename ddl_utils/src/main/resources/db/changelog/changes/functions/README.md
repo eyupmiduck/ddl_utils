@@ -502,9 +502,12 @@ RETURNS boolean
 
 `IMMUTABLE`, `SECURITY INVOKER`. True when the value contains one of the tokens
 in code (outside parentheses-nested groups, strings, quoted identifiers,
-dollar-quoted literals and comments), optionally only at bracket depth 0. The
-scanner is shared by `alter_table`'s statement-separator guard and
-`has_top_level_comma`. A NULL value returns false.
+dollar-quoted literals and comments), optionally only at bracket depth 0. A
+dollar-quote tag only opens at a token boundary: a `$` following an
+identifier-continuation character is part of the identifier (for example
+`a$q$`), not a dollar-quote opener. The scanner is shared by `alter_table`'s
+statement-separator guard and `has_top_level_comma`. A NULL value returns
+false.
 
 ### `ddl_utils_lib.has_top_level_comma(i_value)`
 
@@ -514,8 +517,10 @@ RETURNS boolean
 ```
 
 `IMMUTABLE`, `SECURITY INVOKER`. True when the value contains a comma outside
-parentheses, brackets or a string literal. Used to reject defaults that could
-append DDL clauses.
+parentheses, brackets or a string literal. It uses the same lexical scanner as
+`has_unquoted_token`, so a `$` following an identifier-continuation character
+is part of the identifier rather than a dollar-quote opener. Used to reject
+defaults that could append DDL clauses.
 
 ### `ddl_utils_lib.assert_one_based(i_values, i_context)`
 
@@ -585,9 +590,10 @@ RETURNS void
 ```
 
 `IMMUTABLE`, `SECURITY INVOKER`. Raises `22023` when the value contains a
-top-level comma (one that could append another `ALTER TABLE` action). A NULL
-value means "no `DEFAULT` clause" and returns without error. Used by
-`add_check_constraint`, `add_columns` and `set_column_default`.
+top-level comma (one that could append another `ALTER TABLE` action). It uses
+`has_top_level_comma`'s lexical rules, including identifier suffix dollar
+signs. A NULL value means "no `DEFAULT` clause" and returns without error. Used
+by `add_check_constraint`, `add_columns` and `set_column_default`.
 
 ### `ddl_utils_lib.assert_allowed_keyword(i_value, i_allowed, i_context)`
 

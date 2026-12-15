@@ -134,6 +134,27 @@ class AlterTableTest extends SingleTableTest {
     }
 
     /**
+     * A dollar-quote suffix on an unquoted identifier does not open a
+     * dollar-quoted literal in the scanner, so a stacked statement hidden behind
+     * it is rejected before {@code EXECUTE} and the victim table survives.
+     */
+    @Test
+    void rejectsStatementStackingBehindIdentifierDollarSuffix() {
+        String victim = PUBLIC_SCHEMA + ".frag_victim";
+        dsl.execute("CREATE TABLE " + victim + " (id int)");
+        try {
+            assertSqlState("22023", () -> alterTable(PUBLIC_SCHEMA, target(),
+                    "ADD COLUMN pad$x$ int; DROP TABLE " + victim,
+                    DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+
+            assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "pad$x$"));
+            assertDoesNotThrow(() -> dsl.fetchOne("SELECT 1 FROM " + victim));
+        } finally {
+            dsl.execute("DROP TABLE IF EXISTS " + victim);
+        }
+    }
+
+    /**
      * Accepts dollar-quoted values, E-strings and quoted identifiers that
      * contain separators, comment markers or apostrophes as data.
      */

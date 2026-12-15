@@ -112,6 +112,17 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     }
 
     /**
+     * A dollar-quote tag that follows an identifier-continuation character is
+     * part of the identifier, not a literal opener, so a comma after it is
+     * top-level.
+     */
+    @Test
+    void detectsCommaAfterIdentifierDollarSuffix() {
+        assertTrue(hasTopLevelComma("a$q$, b"));
+        assertTrue(hasTopLevelComma("a$$, b"));
+    }
+
+    /**
      * In a standard literal a backslash is data, so the quote after it closes the
      * literal and the following comma is top-level. E-string escaping must not be
      * applied to standard literals.
