@@ -370,6 +370,42 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
+     * On PostgreSQL 18+, a same-named NOT ENFORCED foreign key is a different
+     * definition: the procedure raises 42710 before taking any table lock
+     * instead of failing at VALIDATE on every re-run.
+     */
+    @Test
+    void rejectsNotEnforcedForeignKeyOnPg18() throws Exception {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT ENFORCED");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (Connection holder = openTestConnection()) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + TARGET, "ACCESS EXCLUSIVE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + TARGET, "AccessExclusiveLock", holderPid);
+
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> callEnsureForeignKey("fk_parent"));
+            assertEquals("42710", failure.sqlState());
+            assertTrue(failure.getMessage().contains("different definition"),
+                    () -> "the error should name the definition mismatch: " + failure.getMessage());
+            holder.rollback();
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+        assertFalse(constraintValidated(PUBLIC_SCHEMA, TARGET, "fk_parent"));
+    }
+
+    /**
      * A same-named constraint of another type is not mistaken for the requested
      * foreign key, so the procedure fails loudly instead of silently skipping it.
      */

@@ -45,6 +45,38 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
+     * On PostgreSQL 18+, a same-named NOT ENFORCED CHECK is a different
+     * definition: the procedure raises 42710 before taking any table lock
+     * instead of trying to validate it on every re-run.
+     */
+    @Test
+    void rejectsNotEnforcedCheckOnPg18() throws Exception {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT not_enforced CHECK (value > 0) NOT ENFORCED");
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (Connection holder = openTestConnection()) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), "ACCESS EXCLUSIVE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), "AccessExclusiveLock", holderPid);
+
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> callEnsureCheckConstraint("not_enforced", "value > 0"));
+            assertEquals("42710", failure.sqlState());
+            assertTrue(failure.getMessage().contains("NOT ENFORCED"),
+                    () -> "the error should explain the enforcement mismatch: " + failure.getMessage());
+            holder.rollback();
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+        assertFalse(constraintValidated(PUBLIC_SCHEMA, target(), "not_enforced"));
+    }
+
+    /**
      * A same-named constraint of another type is not mistaken for the requested
      * CHECK, so the procedure fails loudly instead of silently skipping it.
      */

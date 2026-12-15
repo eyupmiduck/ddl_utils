@@ -232,7 +232,9 @@ same-kind conflict guard also runs under the first lock.
 The constraint **name is the identity**: a same-named `CHECK` is treated as the
 target and its expression is not re-checked. A `CHECK` expression cannot be
 compared exactly (`pg_get_constraintdef` returns a normalized, version-dependent
-form), so use a distinct name per expression.
+form), so use a distinct name per expression. A same-named `NOT ENFORCED` CHECK
+(PostgreSQL 18+) has different semantics and raises `42710` before any table
+lock instead of failing at validation on every re-run.
 
 ###
 
@@ -272,9 +274,11 @@ the generic `ALTER TABLE` error.
 
 Unlike a `CHECK`, a foreign key can be compared exactly, so a same-named key
 that references different columns or a different table is not silently accepted:
-the procedure compares `confrelid` and the `conkey`/`confkey` mapping as a
-multiset (PostgreSQL may reorder the keys) and raises `42710` when the definition
-differs. The mismatch message includes the stored definition. A
+the procedure compares `confrelid`, the `conkey`/`confkey` mapping as a
+multiset (PostgreSQL may reorder the keys), and the treatment of PostgreSQL
+18's `conenforced`/`conperiod` columns (a NOT ENFORCED or temporal FK is a
+different definition) and raises `42710` when the definition differs. The
+mismatch message includes the stored definition. A
 transaction-scoped advisory lock is keyed on the sorted pair of relations, and
 `lock_foreign_key_tables` takes the actual table locks in OID order, so
 reciprocal `ensure_foreign_key(A -> B)` and `(B -> A)` calls cannot deadlock.

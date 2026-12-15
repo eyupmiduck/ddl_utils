@@ -1123,12 +1123,15 @@ RETURNS boolean
 
 `STABLE`, `SECURITY INVOKER`. Returns whether the named foreign key on the source
 table matches the referenced relation and the source -> referenced column
-mapping, with PostgreSQL's default actions, match type and deferrability. The
-schema and table names are cast to `ddl_utils.identifier` before `to_regclass`,
-so a blank or over-63-byte name raises `23514` instead of being truncated. The
-mapping is compared as a multiset. Used by the `ensure_foreign_key` procedure to
-compare a same-named constraint and to re-verify it after the inter-step
-`COMMIT`.
+mapping, with PostgreSQL's default actions, match type and deferrability, and
+requires an enforced, non-temporal constraint. PostgreSQL 18's `conenforced` and
+`conperiod` columns are read version-tolerantly through `to_jsonb`, so a NOT
+ENFORCED or temporal (`PERIOD`) foreign key is a mismatch on 18+ while the
+same body runs on 17 where those columns do not exist. The schema and table
+names are cast to `ddl_utils.identifier` before `to_regclass`, so a blank or
+over-63-byte name raises `23514` instead of being truncated. The mapping is
+compared as a multiset. Used by the `ensure_foreign_key` procedure to compare a
+same-named constraint and to re-verify it after the inter-step `COMMIT`.
 
 ### `ddl_utils_lib.validate_constraint(i_schema_name, i_table_name, i_constraint_name, settings...)`
 

@@ -86,6 +86,24 @@ BEGIN
                  i_constraint_name => i_constraint_name,
                  i_contype => 'c') AS s;
 
+    -- A NOT ENFORCED CHECK (PostgreSQL 18+) has the same contype but different
+    -- semantics; treat it as a definition mismatch instead of attempting to
+    -- validate it and surfacing a raw "cannot validate NOT ENFORCED constraint"
+    -- error on every re-run. to_jsonb keeps this body valid on PostgreSQL 17,
+    -- where conenforced does not exist.
+    IF l_constraint_oid IS NOT NULL
+        AND EXISTS (SELECT 1
+                    FROM pg_catalog.pg_constraint AS c
+                    WHERE c.oid = l_constraint_oid
+                      AND NOT coalesce(
+                              (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                              true)) THEN
+        RAISE EXCEPTION
+            'ddl_utils.ensure_check_constraint: constraint % already exists on %.% with a different definition (NOT ENFORCED)',
+            i_constraint_name, i_schema_name, i_table_name
+            USING ERRCODE = '42710';
+    END IF;
+
     -- Step 1: add the constraint as NOT VALID (instant; brief ACCESS
     -- EXCLUSIVE). Skipped when it already exists, which is how a re-run
     -- recovers after the add committed but validation did not.
@@ -142,6 +160,18 @@ BEGIN
             'ddl_utils.ensure_check_constraint: constraint % no longer exists on %.%',
             i_constraint_name, i_schema_name, i_table_name
             USING ERRCODE = '42704';
+    END IF;
+
+    IF EXISTS (SELECT 1
+               FROM pg_catalog.pg_constraint AS c
+               WHERE c.oid = l_constraint_oid
+                 AND NOT coalesce(
+                         (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                         true)) THEN
+        RAISE EXCEPTION
+            'ddl_utils.ensure_check_constraint: constraint % became NOT ENFORCED on %.% between steps',
+            i_constraint_name, i_schema_name, i_table_name
+            USING ERRCODE = '42710';
     END IF;
 
     -- Step 2: validate the constraint, scanning under SHARE UPDATE EXCLUSIVE.
