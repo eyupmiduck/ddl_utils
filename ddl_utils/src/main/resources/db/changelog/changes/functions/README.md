@@ -483,6 +483,14 @@ table or partition is not hidden), and `HINT` points to
 `alter_table` builds its context as "could not acquire the locks for ALTER
 TABLE schema.table".
 
+If the caller's transaction already holds a granted strong relation lock
+(`ShareUpdateExclusiveLock` or stronger) on a non-system relation — for example
+from an earlier helper in the same explicit transaction — the runner makes a
+single attempt instead of retrying, so earlier locks are not held through
+retry sleeps; the `HINT` says so. Use one lock-aware call per transaction (or
+`runInTransaction="false"` per Liquibase changeset) to keep the normal retry
+behaviour.
+
 ### `ddl_utils_lib.has_unquoted_token(i_value, i_tokens, i_top_level_only)`
 
 ```sql

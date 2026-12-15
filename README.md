@@ -420,6 +420,21 @@ Callers are expected to hold the privileges they would need to run the SQL
 directly — the helpers are a convenience for lock handling, not a privilege
 boundary.
 
+### One lock-aware call per transaction
+
+In an explicit transaction (JDBC autocommit off, `psql -1`, or a Liquibase
+changeset with the default `runInTransaction="true"`), an `ALTER TABLE` lock
+taken by an earlier helper is held until the transaction commits. If a later
+helper in that same transaction has to retry, the earlier `ACCESS EXCLUSIVE`
+lock would remain held through every timeout and sleep. To avoid that, the
+runner detects strong relation locks already granted to its own session and
+makes a single attempt instead of retrying the later call; it still fails fast
+with `55P03` and its hint explains the single attempt. Run **one lock-aware
+call per transaction** (or per Liquibase changeset, with
+`runInTransaction="false"` for each call) so a failing call never carries an
+earlier lock into its retry loop. The `ensure_*` procedures commit between
+steps and must be called in autocommit (see below).
+
 ### Calling the multi-step procedures from Liquibase and Java
 
 `ensure_*` procedures commit between steps, so Liquibase must not wrap the

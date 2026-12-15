@@ -124,6 +124,53 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
     }
 
     /**
+     * Inside an explicit transaction that already holds a strong relation lock
+     * from an earlier helper, the runner makes one attempt instead of retrying
+     * for the full budget while holding that earlier lock. The second call
+     * fails with 55P03 in about one lock timeout, reports one attempt, and the
+     * whole transaction can roll back cleanly.
+     */
+    @Test
+    void retriesAreSkippedWhenTheTransactionAlreadyHoldsAStrongLock() throws Exception {
+        String secondTable = "execute_with_lock_retry_second";
+        dsl.execute("CREATE TABLE " + PUBLIC_SCHEMA + "." + secondTable + " (id int)");
+        try (Connection holder = openTestConnection()) {
+            int holderPid = holdAccessShareLock(holder, secondTable);
+            awaitAccessShareLockHeld(secondTable, holderPid);
+
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> dsl.transaction(configuration -> {
+                        DSLContext tx = DSL.using(configuration);
+                        Routines.executeWithLockRetry(tx.configuration(),
+                                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN first_col int",
+                                "first-in-tx", 100, 10, 5000);
+                        Routines.executeWithLockRetry(tx.configuration(),
+                                "ALTER TABLE " + PUBLIC_SCHEMA + "." + secondTable
+                                        + " ADD COLUMN blocked int",
+                                "second-in-tx", 100, 10, 5000);
+                    }));
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            assertTrue(elapsed < 1500,
+                    () -> "the later call must make one attempt instead of holding the earlier lock for "
+                            + "the 5 s budget; took " + elapsed + " ms");
+            String message = failure.getMessage();
+            assertNotNull(message);
+            assertTrue(message.contains("after 1 attempt(s)"),
+                    () -> "the retrying call must make only one attempt: " + message);
+            assertTrue(message.contains("already holds a strong relation lock"),
+                    () -> "the hint should explain why no retry happened: " + message);
+        } finally {
+            dsl.execute("DROP TABLE IF EXISTS " + PUBLIC_SCHEMA + "." + secondTable);
+        }
+
+        assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "first_col"));
+        assertFalse(hasColumn(PUBLIC_SCHEMA, "execute_with_lock_retry_second", "blocked"));
+    }
+
+    /**
      * The budget-exhausted 55P03 keeps the original server error in DETAIL and
      * adds a HINT pointing at the blocking-session and settings inspection
      * tools, instead of discarding the last attempt's cause.
