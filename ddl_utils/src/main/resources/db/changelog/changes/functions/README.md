@@ -991,8 +991,11 @@ settings             (see above)
 RETURNS void
 ```
 
-`SECURITY INVOKER`. Turns a generated column into a plain base column; a column
-that is not a stored generated column raises `55000`.
+`SECURITY INVOKER`. Turns a stored generated column into a plain base column.
+A missing column raises `42703`, a non-generated column raises `55000`, and on
+PostgreSQL 18+ a virtual generated column (the default when `GENERATED ALWAYS
+AS (expr)` omits `STORED`) is rejected with a controlled `0A000`, because
+`DROP EXPRESSION` is not supported for virtual generated columns.
 
 ### `ddl_utils_lib.add_identity(i_schema_name, i_table_name, i_column_name, i_generated, settings...)`
 

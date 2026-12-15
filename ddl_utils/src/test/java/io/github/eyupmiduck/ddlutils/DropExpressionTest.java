@@ -42,6 +42,27 @@ class DropExpressionTest extends SingleTableTest {
     }
 
     /**
+     * On PostgreSQL 18+, a virtual generated column (GENERATED ALWAYS AS
+     * without STORED) cannot drop its expression: the helper reports a
+     * controlled 0A000 rather than the raw server error, and leaves the column
+     * generated.
+     */
+    @Test
+    void rejectsVirtualGeneratedColumnOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD COLUMN virtual_b int GENERATED ALWAYS AS (a * 2)");
+
+        assertSqlState("0A000", () -> dropExpression("virtual_b"));
+        assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "virtual_b"));
+        assertTrue(isGenerated(PUBLIC_SCHEMA, target(), "virtual_b"));
+    }
+
+    /**
      * Rejects null arguments through their domains before the body runs.
      */
     @Test
