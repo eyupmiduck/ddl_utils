@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
@@ -169,6 +170,57 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
 
             assertEquals("original-app", currentApplicationName(worker));
         }
+    }
+
+    /**
+     * Inside an open caller transaction, the runner restores the caller's
+     * application_name on success instead of leaving the ddl_utils marker in
+     * place for the rest of the transaction.
+     */
+    @Test
+    void restoresApplicationNameInsideCallerTransaction() {
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL application_name = 'caller-app'");
+            Routines.executeWithLockRetry(
+                    tx.configuration(),
+                    "SELECT 1",
+                    "marker-in-transaction", DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+
+            assertEquals("caller-app", currentApplicationName(tx));
+        });
+    }
+
+    /**
+     * A 55P03 caught by a nested savepoint also leaves the caller's
+     * application_name intact, so the marker does not leak after a failed
+     * retrying call.
+     */
+    @Test
+    void restoresApplicationNameAfterFailureCaughtBySavepoint() throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdAccessShareLock(other, TABLE);
+            awaitAccessShareLockHeld(TABLE, holderPid);
+
+            dsl.transaction(configuration -> {
+                DSLContext tx = DSL.using(configuration);
+                tx.execute("SET LOCAL application_name = 'caller-app'");
+                DataAccessException failure = assertThrows(DataAccessException.class,
+                        () -> tx.transaction(inner -> Routines.executeWithLockRetry(
+                                DSL.using(inner).configuration(),
+                                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN blocked int",
+                                "marker-failure", 100, 100, 300)));
+                assertEquals("55P03", failure.sqlState());
+                assertEquals("caller-app", currentApplicationName(tx));
+            });
+        }
+
+        assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "blocked"));
+    }
+
+    private static String currentApplicationName(DSLContext context) {
+        return context.fetchOne("SELECT current_setting('application_name')")
+                .get(0, String.class);
     }
 
     private void awaitApplicationName(int pid, String expected) throws Exception {
