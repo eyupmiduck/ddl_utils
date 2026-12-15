@@ -17,7 +17,25 @@ class LockSettingsWarningsTest extends PostgresTestBase {
      */
     @Test
     void healthyTimingsHaveNoWarnings() {
-        assertEquals("", warnings(100, 500, 30000));
+        assertEquals("", warnings(1000, 500, 30000));
+    }
+
+    /**
+     * A non-zero ddl_lock_timeout below the server's deadlock_timeout (1 s by
+     * default) is flagged, because each attempt times out before PostgreSQL's
+     * deadlock check or autovacuum cancellation can run.
+     */
+    @Test
+    void warnsWhenLockTimeoutIsBelowDeadlockTimeout() {
+        String exposed = warnings(100, 500, 30000);
+        assertTrue(exposed.contains("below deadlock_timeout"),
+                () -> "expected a deadlock_timeout warning: " + exposed);
+        assertTrue(exposed.contains("100 ms") && exposed.contains("1000 ms"),
+                () -> "the warning should include both values: " + exposed);
+
+        String healthy = warnings(1000, 500, 30000);
+        assertEquals(false, healthy.contains("below deadlock_timeout"),
+                () -> "timeout equal to deadlock_timeout must not warn: " + healthy);
     }
 
     /**

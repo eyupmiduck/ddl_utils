@@ -33,12 +33,13 @@ BEGIN
 
     -- Serialize the check-and-attach sequence on the table and index. A
     -- different kind of constraint on the same index shares this lock too.
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils_lib.add_constraint_using_index_if_absent',
             i_keys => ARRAY [
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                 pg_catalog.format('%I', i_index_name)
-                ]);
+                ],
+            i_statement_duration => i_statement_duration);
 
     -- The constraint name is the identity. USING INDEX renames the index to
     -- the constraint name, so the original index name is gone after the first

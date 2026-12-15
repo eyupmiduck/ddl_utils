@@ -2,6 +2,7 @@ package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -153,6 +154,52 @@ class ConvergenceTest extends PostgresTestBase {
         assertNoOpWhileTableLocked(
                 () -> Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
                         "note_uq", "target_note_idx"));
+        assertValidated(PUBLIC_SCHEMA, TARGET, "note_uq");
+    }
+
+    /**
+     * add_unique_constraint_using_index_if_absent bounds its advisory-lock wait
+     * by the table's sleep and retry budget: while another session holds the
+     * exact operation advisory key, the call gives up with 55P03 within the
+     * budget, leaves the constraint absent, and converges after release.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentBoundsAdvisoryWait() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        long lockKey = ((Number) dsl.fetchValue("""
+                SELECT ddl_utils_lib.operation_lock_key(
+                    'ddl_utils_lib.add_constraint_using_index_if_absent',
+                    ARRAY [pg_catalog.format('%I.%I', ?, ?), pg_catalog.format('%I', ?)]
+                        ::ddl_utils.non_empty_non_null_text_array)
+                """, PUBLIC_SCHEMA, TARGET, "target_note_idx")).longValue();
+
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (Connection holder = openTestConnection()) {
+            holder.setAutoCommit(false);
+            DSL.using(holder).fetchOne("SELECT pg_catalog.pg_advisory_xact_lock(?)", lockKey);
+
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(),
+                            PUBLIC_SCHEMA, TARGET, "note_uq", "target_note_idx"));
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            assertTrue(elapsed >= DISTINCT_STATEMENT_DURATION,
+                    () -> "the advisory wait gave up before its budget: " + elapsed + " ms");
+            assertTrue(elapsed < DISTINCT_GIVE_UP_MILLIS);
+            assertTrue(failure.getMessage().contains("retry budget "
+                            + DISTINCT_STATEMENT_DURATION + " ms"),
+                    () -> "the error should report the configured budget: " + failure.getMessage());
+            assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "note_uq"));
+            holder.rollback();
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+        }
+
+        Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(),
+                PUBLIC_SCHEMA, TARGET, "note_uq", "target_note_idx");
         assertValidated(PUBLIC_SCHEMA, TARGET, "note_uq");
     }
 

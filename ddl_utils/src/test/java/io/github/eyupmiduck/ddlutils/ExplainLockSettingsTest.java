@@ -28,13 +28,13 @@ class ExplainLockSettingsTest extends PostgresTestBase {
      */
     @Test
     void tableOverrideWins() {
-        setTableLockSettings(PUBLIC_SCHEMA, TABLE, 111, 222, 333);
+        setTableLockSettings(PUBLIC_SCHEMA, TABLE, 1000, 1500, 3000);
 
         Record row = explain(TABLE);
         assertNotNull(row);
-        assertEquals(111, row.get("ddl_lock_timeout", Integer.class));
-        assertEquals(222, row.get("sleep_time", Integer.class));
-        assertEquals(333, row.get("statement_duration", Integer.class));
+        assertEquals(1000, row.get("ddl_lock_timeout", Integer.class));
+        assertEquals(1500, row.get("sleep_time", Integer.class));
+        assertEquals(3000, row.get("statement_duration", Integer.class));
         assertEquals("table", row.get("source", String.class));
         assertEquals("", row.get("warnings", String.class));
     }

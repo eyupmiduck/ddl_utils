@@ -127,12 +127,14 @@ BEGIN
     -- opposite order and deadlock. operation_lock_key sorts the keys, so both
     -- directions use the same lock. The lock is released by each step's COMMIT
     -- and on error, and step 2 re-takes it after step 1's COMMIT.
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_foreign_key',
             i_keys => ARRAY [
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                 pg_catalog.format('%I.%I', i_referenced_schema_name, i_referenced_table_name)
-                ]);
+                ],
+            i_statement_duration => LEAST(l_settings.statement_duration,
+                                          l_referenced_settings.statement_duration));
 
     l_referenced_relation := ddl_utils_lib.resolve_table_relation(
             i_schema_name => i_referenced_schema_name,
@@ -258,12 +260,14 @@ BEGIN
         COMMIT;
     END IF;
 
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_foreign_key',
             i_keys => ARRAY [
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                 pg_catalog.format('%I.%I', i_referenced_schema_name, i_referenced_table_name)
-                ]);
+                ],
+            i_statement_duration => LEAST(l_settings.statement_duration,
+                                          l_referenced_settings.statement_duration));
 
     -- The COMMIT released the lock, so re-resolve both relations and re-verify
     -- the constraint before validating it. External DDL is not blocked by the

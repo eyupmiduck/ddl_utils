@@ -196,10 +196,12 @@ i_statement_duration ddl_utils.non_negative_integer
 RETURNS text[]
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Returns human-readable warnings for zero or
+`STABLE`, `SECURITY INVOKER`. Returns human-readable warnings for zero or
 overshooting timings (disabled lock timeout, busy-wait, no retry, timeout larger
-than the retry budget). Zero values remain valid; the function never rejects
-them.
+than the retry budget). It also warns when a non-zero `ddl_lock_timeout` is
+below the server's current `deadlock_timeout` (read from `pg_settings`): such
+attempts time out before PostgreSQL's deadlock check or autovacuum cancellation
+can run. Zero values remain valid; the function never rejects them.
 
 ### `ddl_utils.explain_lock_settings(i_schema_name, i_table_name)`
 
@@ -778,7 +780,27 @@ RETURNS void
 `VOLATILE`, `SECURITY INVOKER`. Takes the transaction-scoped advisory lock for
 `operation_lock_key(i_context, i_keys)`. A committed procedure re-takes it at the
 start of every step, because each `COMMIT` releases it; it serializes concurrent
-calls but does not block external DDL.
+calls but does not block external DDL. This two-argument compatibility entry
+point bounds the wait with the database-level `statement_duration` (falling
+back to the seeded 30000 ms default if the singleton row is missing).
+
+### `ddl_utils_lib.acquire_operation_lock_with_settings(i_context, i_keys, i_statement_duration)`
+
+```sql
+i_context            ddl_utils.non_null_text
+i_keys               ddl_utils.non_empty_non_null_text_array
+i_statement_duration ddl_utils.non_negative_integer
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Takes the same transaction-scoped advisory lock
+with a blocking `pg_advisory_xact_lock` whose `lock_timeout` is set to
+`i_statement_duration`, so a held key or advisory-lock cycle fails closed with
+`55P03` after the retry budget instead of waiting indefinitely, while a blocked
+attempt still appears in `pg_locks`. A zero budget makes one non-blocking
+attempt. The committed procedures and convergence helpers pass their effective
+statement budget here; the lock is released by `COMMIT` or rollback like the
+two-argument form.
 
 ### `ddl_utils_lib.table_lock_settings(i_schema_name, i_table_name)`
 

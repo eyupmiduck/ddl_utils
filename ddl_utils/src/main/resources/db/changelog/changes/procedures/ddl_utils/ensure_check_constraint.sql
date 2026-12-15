@@ -55,9 +55,10 @@ BEGIN
     -- runs. The read-then-act guards are separated by COMMIT, so the lock is
     -- taken again before each step; it is released by that step's COMMIT and on
     -- error, so a failed run cannot leak it.
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_check_constraint',
-            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)]);
+            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)],
+            i_statement_duration => l_settings.statement_duration);
 
     -- A same-named constraint of another kind would make add_check_constraint
     -- fail with a generic duplicate-object error; name the conflict instead.
@@ -122,9 +123,10 @@ BEGIN
         COMMIT;
     END IF;
 
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_check_constraint',
-            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)]);
+            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)],
+            i_statement_duration => l_settings.statement_duration);
 
     -- The COMMIT released the lock. Re-resolve the relation and re-read the
     -- constraint so step 2 cannot inspect a dead relation or a constraint that

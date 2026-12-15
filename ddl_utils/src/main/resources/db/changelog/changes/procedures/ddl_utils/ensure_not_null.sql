@@ -94,12 +94,13 @@ BEGIN
         -- 42809, and a renamed/dropped column as 42703. A same-name
         -- replacement is the target relation, because the call is
         -- name-addressed.
-            PERFORM ddl_utils_lib.acquire_operation_lock(
+            PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
                     i_context => 'ddl_utils.ensure_not_null',
                     i_keys => ARRAY [
                         pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                         pg_catalog.format('%I', i_column_name)
-                        ]);
+                        ],
+                    i_statement_duration => l_settings.statement_duration);
 
             l_relation := ddl_utils_lib.resolve_table_relation(
                     i_schema_name => i_schema_name,

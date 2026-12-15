@@ -202,4 +202,15 @@
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>
+
+    <!-- Caller access for the bounded advisory-lock helper. -->
+    <changeSet id="999-grant-privileges-for-advisory-lock" author="lee.horner" dbms="postgresql"
+               runOnChange="true">
+        <sqlFile path="sql_changes/999-grant-privileges-for-advisory-lock.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/999-grant-privileges-for-advisory-lock-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 </databaseChangeLog>

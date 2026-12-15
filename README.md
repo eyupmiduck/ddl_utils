@@ -241,7 +241,8 @@ for every signature and purpose.
   `relation_exists` and `relation_kind`.
 - `ddl_utils.explain_lock_settings(schema, table)` returns the effective timings,
   whether the table, schema or database supplied them, and health warnings for
-  the zero/overshoot combinations.
+  the zero/overshoot combinations (including `ddl_lock_timeout` below
+  `deadlock_timeout`).
 - `ddl_utils.lock_settings_warnings(...)` returns those warnings directly.
 - `ddl_utils.prune_orphaned_lock_settings(dry_run => true, include_missing_schemas => false)`
   reports candidates by default and deletes only when `dry_run => false`.
@@ -450,6 +451,18 @@ All functions run inside the caller's transaction and never commit; the
 Callers are expected to hold the privileges they would need to run the SQL
 directly — the helpers are a convenience for lock handling, not a privilege
 boundary.
+
+### `deadlock_timeout`, autovacuum and advisory waits
+
+Each lock attempt lasts only `ddl_lock_timeout`. PostgreSQL runs its deadlock
+check and cancels a conflicting autovacuum worker only after
+`deadlock_timeout` (1 s by default) has elapsed, so a `ddl_lock_timeout` below
+`deadlock_timeout` makes the helper retry before deadlock detection or
+autovacuum preemption can happen; `ddl_utils.lock_settings_warnings` and
+`explain_lock_settings` flag that relationship. Advisory operation locks are
+also bounded by the table's `statement_duration`
+(`acquire_operation_lock_with_settings`), so a held advisory key raises
+`55P03` instead of waiting forever.
 
 ### One lock-aware call per transaction
 
