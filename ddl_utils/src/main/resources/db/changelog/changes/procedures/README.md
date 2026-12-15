@@ -245,7 +245,8 @@ same way. The procedure reads both tables' effective settings and, before each
 step, calls `lock_foreign_key_tables` so both tables are locked in a
 deterministic order with their own budgets: the add step uses `SHARE ROW
 EXCLUSIVE` on both, and the validate step uses `SHARE UPDATE EXCLUSIVE` on the
-source and `SHARE ROW EXCLUSIVE` on the referenced table. The constraint name
+source and `ROW SHARE` on the referenced table (which does not block DML on
+the referenced table). The constraint name
 must be at most 63 bytes (`22023`), as for `ensure_check_constraint`; the source
 and referenced relations must be ordinary or partitioned tables (`relkind`
 `r`/`p`), otherwise a missing relation raises `42P01` and a non-table `42809`.

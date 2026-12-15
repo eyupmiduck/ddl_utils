@@ -53,7 +53,7 @@ has the same table with the full rationale. The routines deliberately never set
 | `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                       |
 | `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.  |
 | `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                |
-| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `SHARE ROW EXCLUSIVE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on the altered table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table with that table's settings.                     |
+| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                     |
 | any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](../procedures/README.md) for the procedure details. |
 
 ## `ddl_utils`
@@ -1047,8 +1047,9 @@ RETURNS void
 with each table's own `lock_timeout` and retry settings, in OID order so
 reciprocal calls cannot deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE`
 for both modes; `VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the
-source and `SHARE ROW EXCLUSIVE` for the referenced table. A self-referencing
-key locks once.
+source and `ROW SHARE` for the referenced table. A self-referencing key locks
+once, in the stronger of the two requested modes (so a self-FK validate takes
+`SHARE UPDATE EXCLUSIVE`, which does not block DML).
 
 Both `LOCK TABLE`s run inside one `execute_with_lock_retry` attempt (its
 exception subtransaction), with each table's `lock_timeout` set immediately
@@ -1096,9 +1097,9 @@ RETURNS void
 
 `SECURITY INVOKER`. Validates a constraint, scanning existing rows under
 `SHARE UPDATE EXCLUSIVE` on the table (which does not block DML there).
-Validating a foreign key also takes `SHARE ROW EXCLUSIVE` on the referenced
-table, which does block DML there; `ensure_foreign_key` pre-locks it with that
-table's settings. Use it after the `NOT VALID` helpers.
+Validating a foreign key also takes `ROW SHARE` on the referenced table, which
+does not block DML there; `ensure_foreign_key` pre-locks it with that table's
+settings. Use it after the `NOT VALID` helpers.
 
 ### `ddl_utils_lib.drop_constraint(i_schema_name, i_table_name, i_constraint_name, settings...)`
 

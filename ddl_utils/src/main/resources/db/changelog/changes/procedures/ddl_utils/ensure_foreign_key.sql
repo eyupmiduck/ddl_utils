@@ -297,9 +297,10 @@ BEGIN
     END IF;
 
     -- Step 2: validate the constraint, scanning under SHARE UPDATE EXCLUSIVE.
-    -- Validating a foreign key also takes SHARE ROW EXCLUSIVE on the referenced
-    -- table, so pre-lock both with each table's own settings: the source lock
-    -- does not block DML, while the referenced lock matches what VALIDATE takes.
+    -- Validating a foreign key also takes ROW SHARE on the referenced table
+    -- (which does not block DML), so pre-lock both with each table's own
+    -- settings: the source lock does not block DML, while the referenced lock
+    -- matches what VALIDATE takes.
     IF EXISTS (SELECT 1
                FROM pg_catalog.pg_constraint AS c
                WHERE c.oid = l_constraint_oid
@@ -313,7 +314,7 @@ BEGIN
                 i_statement_duration => l_settings.statement_duration,
                 i_referenced_schema_name => i_referenced_schema_name,
                 i_referenced_table_name => i_referenced_table_name,
-                i_referenced_lock_mode => 'share row exclusive',
+                i_referenced_lock_mode => 'row share',
                 i_referenced_ddl_lock_timeout => l_referenced_settings.ddl_lock_timeout,
                 i_referenced_sleep_time => l_referenced_settings.sleep_time,
                 i_referenced_statement_duration => l_referenced_settings.statement_duration

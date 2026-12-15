@@ -99,7 +99,7 @@ and a partitioned parent multiplies that across every partition:
 | `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                                                                      |
 | `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`, so its scan does not block DML.                           |
 | `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                                                               |
-| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `SHARE ROW EXCLUSIVE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on the altered table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table with that table's settings.                                                                              |
+| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                              |
 | any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md) for the procedure details. |
 
 None of these scans or rewrites is bounded by `statement_duration`: size the
@@ -166,9 +166,9 @@ The helpers cover:
   before the retry sleep rather than holding it through the other table's
   budget. The scan step is `ddl_utils_lib.validate_constraint`
   (`SHARE UPDATE EXCLUSIVE` on the source table; for a foreign key it also
-  takes `SHARE ROW EXCLUSIVE` on the referenced table, which `ensure_foreign_key`
-  pre-locks with that table's settings). It has no lock-aware wrapper and is
-  used by the procedures.
+  takes `ROW SHARE` on the referenced table, which does not block DML, and
+  `ensure_foreign_key` pre-locks it with that table's settings). It has no
+  lock-aware wrapper and is used by the procedures.
 - **Tables**: `rename_table`.
 
 `ALTER COLUMN TYPE`, `SET LOGGED`, `SET TABLESPACE` and the other rewriting

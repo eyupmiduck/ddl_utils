@@ -57,15 +57,15 @@ BEGIN
     -- The modes are SQL keyword sequences, not identifiers, so they cannot be
     -- quoted. Accept only the modes this helper uses: ADD FOREIGN KEY takes
     -- SHARE ROW EXCLUSIVE on both tables, and VALIDATE CONSTRAINT takes SHARE
-    -- UPDATE EXCLUSIVE on the source and SHARE ROW EXCLUSIVE on the referenced
-    -- table.
+    -- UPDATE EXCLUSIVE on the source and ROW SHARE on the referenced table
+    -- (PostgreSQL itself takes only ROW SHARE there, which does not block DML).
     PERFORM ddl_utils_lib.assert_allowed_keyword(
             i_value => i_lock_mode,
-            i_allowed => ARRAY ['share update exclusive', 'share row exclusive'],
+            i_allowed => ARRAY ['row share', 'share update exclusive', 'share row exclusive'],
             i_context => 'ddl_utils_lib.lock_foreign_key_tables: i_lock_mode');
     PERFORM ddl_utils_lib.assert_allowed_keyword(
             i_value => i_referenced_lock_mode,
-            i_allowed => ARRAY ['share update exclusive', 'share row exclusive'],
+            i_allowed => ARRAY ['row share', 'share update exclusive', 'share row exclusive'],
             i_context => 'ddl_utils_lib.lock_foreign_key_tables: i_referenced_lock_mode');
 
     l_source_name := pg_catalog.format('%I.%I', i_schema_name, i_table_name);
@@ -82,14 +82,18 @@ BEGIN
 
     IF l_source_oid IS NOT NULL AND l_source_oid = l_referenced_oid THEN
         -- A self-referencing key locks its one table once. If the two requested
-        -- modes differ (add versus validate), take the stronger SHARE ROW
-        -- EXCLUSIVE; the source settings are used because both sides are the
-        -- same table.
+        -- modes differ (add versus validate), take the stronger mode:
+        -- SHARE ROW EXCLUSIVE beats SHARE UPDATE EXCLUSIVE, which beats ROW
+        -- SHARE. The source settings are used because both sides are the same
+        -- table.
         l_self_mode := CASE
                            WHEN pg_catalog.lower(i_lock_mode) = 'share row exclusive'
                                OR pg_catalog.lower(i_referenced_lock_mode) = 'share row exclusive'
                                THEN 'SHARE ROW EXCLUSIVE'
-                           ELSE 'SHARE UPDATE EXCLUSIVE'
+                           WHEN pg_catalog.lower(i_lock_mode) = 'share update exclusive'
+                               OR pg_catalog.lower(i_referenced_lock_mode) = 'share update exclusive'
+                               THEN 'SHARE UPDATE EXCLUSIVE'
+                           ELSE 'ROW SHARE'
             END;
 
         PERFORM ddl_utils_lib.execute_with_lock_retry(
@@ -173,4 +177,4 @@ COMMENT ON FUNCTION ddl_utils_lib.lock_foreign_key_tables IS
         'sleep, and the attempts use the stricter (smallest) retry budget and '
         'sleep from the two tables. ADD FOREIGN KEY uses SHARE ROW EXCLUSIVE on '
         'both; VALIDATE CONSTRAINT uses SHARE UPDATE EXCLUSIVE on the source and '
-        'SHARE ROW EXCLUSIVE on the referenced table. A self-referencing key locks once.';
+        'ROW SHARE on the referenced table. A self-referencing key locks once.';

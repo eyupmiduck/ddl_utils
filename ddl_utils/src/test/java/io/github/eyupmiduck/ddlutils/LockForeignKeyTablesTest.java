@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -147,6 +149,34 @@ class LockForeignKeyTablesTest extends PostgresTestBase {
                 pool.shutdownNow();
             }
         }
+    }
+
+    /**
+     * A self-referencing validate pair (SHARE UPDATE EXCLUSIVE on the source,
+     * ROW SHARE on the referenced side) collapses to exactly one
+     * SHARE UPDATE EXCLUSIVE lock on the single table, not an escalated SHARE
+     * ROW EXCLUSIVE lock.
+     */
+    @Test
+    void selfReferenceValidateLocksOnceInShareUpdateExclusive() {
+        long tableOid = relationOid(PUBLIC_SCHEMA + "." + SOURCE);
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            Routines.lockForeignKeyTables(tx.configuration(),
+                    PUBLIC_SCHEMA, SOURCE, "share update exclusive", 100, 10, 1000,
+                    PUBLIC_SCHEMA, SOURCE, "row share", 100, 10, 1000);
+
+            List<String> modes = tx.fetch("""
+                    SELECT l.mode
+                    FROM pg_locks l
+                    WHERE l.pid = pg_backend_pid()
+                      AND l.locktype = 'relation'
+                      AND l.relation = ?
+                      AND l.granted
+                    ORDER BY l.mode
+                    """, tableOid).getValues(0, String.class);
+            assertEquals(List.of("ShareUpdateExclusiveLock"), modes);
+        });
     }
 
     private void lockPair(Connection connection, String source, String sourceMode,

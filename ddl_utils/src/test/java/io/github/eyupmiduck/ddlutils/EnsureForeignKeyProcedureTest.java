@@ -64,8 +64,8 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
      * A self-referencing key exercises the single-table branch of
      * {@code lock_foreign_key_tables}: the add step requests SHARE ROW
      * EXCLUSIVE on both sides, and the validate step requests SHARE UPDATE
-     * EXCLUSIVE on the source plus SHARE ROW EXCLUSIVE on the referenced side,
-     * which must escalate to one SHARE ROW EXCLUSIVE lock on the same table.
+     * EXCLUSIVE on the source plus ROW SHARE on the referenced side, which
+     * collapses to one SHARE UPDATE EXCLUSIVE lock on the same table.
      */
     @Test
     void addsAndValidatesSelfReferencingForeignKey() {
@@ -100,6 +100,106 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
         } finally {
             clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
         }
+    }
+
+    /**
+     * The validate step pre-locks only ROW SHARE on the referenced table, so a
+     * concurrent INSERT there succeeds while validation is in progress. A
+     * blocking SHARE lock on the source keeps step 2 waiting after it acquired
+     * the referenced pre-lock, making the observed lock mode deterministic.
+     */
+    @Test
+    void validateStepLocksReferencedTableInRowShareAndAllowsWrites() throws Exception {
+        assertTrue(relationOid(PUBLIC_SCHEMA + "." + REFERENCED)
+                        < relationOid(PUBLIC_SCHEMA + "." + TARGET),
+                "the referenced table must have the lower OID so it is pre-locked first");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT VALID");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 3000, 100, 10000);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, 3000, 100, 10000);
+
+        try (Connection holder = openTestConnection();
+             Connection worker = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + TARGET, "SHARE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + TARGET, "ShareLock", holderPid);
+
+            int workerPid = backendPid(worker);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<Throwable> future = pool.submit(() -> {
+                    try {
+                        callEnsureForeignKey(worker, "fk_parent", "parent_id");
+                        return null;
+                    } catch (Throwable failure) {
+                        return failure;
+                    }
+                });
+
+                awaitWaitingOnRelation(workerPid, TARGET);
+
+                List<String> modes = dsl.fetch("""
+                        SELECT l.mode
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND n.nspname = ?
+                          AND c.relname = ?
+                          AND l.granted
+                        ORDER BY l.mode
+                        """, workerPid, PUBLIC_SCHEMA, REFERENCED).getValues(0, String.class);
+                assertTrue(modes.contains("RowShareLock"),
+                        () -> "validate should pre-lock the referenced table in ROW SHARE: " + modes);
+                assertTrue(modes.stream().noneMatch(mode -> List.of(
+                                "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock")
+                                .contains(mode)),
+                        () -> "validate must not hold a write-blocking lock on the referenced table: " + modes);
+
+                try (Connection writer = openTestConnection()) {
+                    executeStatement(writer, "SET lock_timeout = '500ms'");
+                    assertDoesNotThrow(() -> executeStatement(writer,
+                            "INSERT INTO " + PUBLIC_SCHEMA + "." + REFERENCED + " (id) VALUES (2)"),
+                            "a writer on the referenced table must succeed during validation");
+                }
+
+                holder.rollback();
+                Throwable failure = future.get(10, TimeUnit.SECONDS);
+                assertNull(failure, () -> "validate should finish after the blocker is released: " + failure);
+            } finally {
+                pool.shutdownNow();
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    private void awaitWaitingOnRelation(int pid, String table) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Boolean waiting = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND n.nspname = ?
+                          AND c.relname = ?
+                          AND NOT l.granted
+                    )
+                    """, pid, PUBLIC_SCHEMA, table).get(0, Boolean.class);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        fail("the worker did not wait on " + table);
     }
 
     /**
