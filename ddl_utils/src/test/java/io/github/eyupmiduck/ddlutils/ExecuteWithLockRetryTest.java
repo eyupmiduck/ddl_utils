@@ -124,6 +124,41 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
     }
 
     /**
+     * The budget-exhausted 55P03 keeps the original server error in DETAIL and
+     * adds a HINT pointing at the blocking-session and settings inspection
+     * tools, instead of discarding the last attempt's cause.
+     */
+    @Test
+    void budgetExhaustionKeepsLastErrorDetailAndHint() throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdAccessShareLock(other, TABLE);
+            awaitAccessShareLockHeld(TABLE, holderPid);
+
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.executeWithLockRetry(
+                            dsl.configuration(),
+                            "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN detailed int",
+                            "detail-context", 100, 100, 300));
+
+            assertEquals("55P03", failure.sqlState());
+            String serverMessage = failure.getMessage();
+            assertNotNull(serverMessage);
+            assertTrue(serverMessage.contains("canceling statement due to lock timeout"),
+                    () -> "DETAIL must keep the last attempt's original error: " + serverMessage);
+            assertTrue(serverMessage.contains("Detail:"),
+                    () -> "the error must carry a DETAIL section: " + serverMessage);
+            assertTrue(serverMessage.contains("Hint:"),
+                    () -> "the error must carry a HINT section: " + serverMessage);
+            assertTrue(serverMessage.contains("pg_blocking_pids(pg_backend_pid())"),
+                    () -> "HINT must point at pg_blocking_pids: " + serverMessage);
+            assertTrue(serverMessage.contains("explain_lock_settings"),
+                    () -> "HINT must point at explain_lock_settings: " + serverMessage);
+        }
+
+        assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "detailed"));
+    }
+
+    /**
      * A zero lock_timeout makes one blocking attempt instead of timing out: the
      * call waits for the competing session to release the lock and then
      * succeeds, as documented.

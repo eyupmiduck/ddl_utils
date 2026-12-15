@@ -64,7 +64,7 @@ BEGIN
     PERFORM ddl_utils_lib.execute_with_lock_retry(
             i_statement => l_statement,
             i_context => pg_catalog.format(
-                    'ddl_utils_lib.alter_table: could not acquire a lock on %I.%I',
+                    'ddl_utils_lib.alter_table: could not acquire the locks for ALTER TABLE %I.%I',
                     i_schema_name,
                     i_table_name),
             i_ddl_lock_timeout => i_ddl_lock_timeout,

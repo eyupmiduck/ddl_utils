@@ -16,6 +16,7 @@ DECLARE
     l_previous_application_name text;
     l_attempts                  integer := 0;
     l_elapsed_ms                integer;
+    l_last_error                text;
 BEGIN
     -- The only routine that executes dynamic SQL. alter_table builds the
     -- statement from a validated fragment, and lock_foreign_key_tables builds it
@@ -69,6 +70,11 @@ BEGIN
             RETURN;
         EXCEPTION
             WHEN lock_not_available THEN
+                -- Keep the server's original error for DETAIL so the final
+                -- budget-exhausted 55P03 does not discard why the last attempt
+                -- failed (for example a lock timeout on a referenced table or
+                -- partition rather than the named target).
+                l_last_error := SQLERRM;
                 IF pg_catalog.clock_timestamp() - l_started_at
                     >= i_statement_duration * interval '1 millisecond' THEN
                     l_elapsed_ms := pg_catalog.round(
@@ -80,7 +86,10 @@ BEGIN
                         l_attempts,
                         l_elapsed_ms,
                         i_statement_duration
-                        USING ERRCODE = '55P03';
+                        USING
+                            ERRCODE = '55P03',
+                            DETAIL = pg_catalog.format('The last attempt failed with: %s', l_last_error),
+                            HINT = 'Use pg_blocking_pids(pg_backend_pid()) to find the blocking session and ddl_utils.explain_lock_settings() to review the lock timings.';
                 END IF;
         END;
 
@@ -93,6 +102,7 @@ COMMENT ON FUNCTION ddl_utils_lib.execute_with_lock_retry IS
     'Internal runner: executes one statement with a bounded lock_timeout and a '
         'retry budget (i_statement_duration). The budget bounds lock acquisition '
         'only; a statement that has its locks may run for as long as it needs. '
-        'A 55P03 reports the attempt count and elapsed time, and the session '
-        'application_name is set to a ddl_utils marker while the call runs and '
-        'restored on success.';
+        'A 55P03 reports the attempt count and elapsed time, includes the last '
+        'attempt''s error in DETAIL and a HINT pointing at pg_blocking_pids() and '
+        'ddl_utils.explain_lock_settings(), and the session application_name is '
+        'set to a ddl_utils marker while the call runs and restored on success.';

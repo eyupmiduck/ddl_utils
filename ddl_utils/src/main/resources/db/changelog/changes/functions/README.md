@@ -476,7 +476,12 @@ its locks it may run for as long as it needs. While it runs, it sets the
 session's `application_name` to `ddl_utils:<context>` (truncated to 63 bytes)
 so the operation is visible in `pg_stat_activity`, and restores the caller's
 value on success. `i_context` prefixes the `55P03` error, which also reports
-the attempt count and elapsed time as well as the retry budget.
+the attempt count and elapsed time as well as the retry budget. `DETAIL` keeps
+the last attempt's original server error (so a lock timeout on a referenced
+table or partition is not hidden), and `HINT` points to
+`pg_blocking_pids(pg_backend_pid())` and `ddl_utils.explain_lock_settings()`.
+`alter_table` builds its context as "could not acquire the locks for ALTER
+TABLE schema.table".
 
 ### `ddl_utils_lib.has_unquoted_token(i_value, i_tokens, i_top_level_only)`
 
