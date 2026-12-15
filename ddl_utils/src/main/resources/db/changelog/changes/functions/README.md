@@ -54,7 +54,7 @@ has the same table with the full rationale. The routines deliberately never set
 | `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.  |
 | `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                |
 | `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                     |
-| any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](../procedures/README.md) for the procedure details. |
+| any of the above on a partitioned parent               | Per-partition locks as the operation requires (see [procedures/README.md](../procedures/README.md))          | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+. |
 
 ## `ddl_utils`
 
@@ -1039,7 +1039,11 @@ RETURNS void
 same settings (this helper has one settings set; use
 `ddl_utils.add_foreign_key` for per-table settings), then adds a foreign key as
 `NOT VALID` (no scan). The two column arrays must be non-empty and of equal
-length; blank names and duplicate names are rejected with `22023`.
+length; blank names and duplicate names are rejected with `22023`. On
+PostgreSQL 17 and earlier a partitioned source table is rejected with `0A000`
+before any lock or DDL (PostgreSQL 18 added NOT VALID foreign keys on
+partitioned tables); `ddl_utils.add_foreign_key` and
+`ddl_utils.ensure_foreign_key` enforce the same version gate.
 
 ###
 

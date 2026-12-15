@@ -100,7 +100,7 @@ and a partitioned parent multiplies that across every partition:
 | `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`, so its scan does not block DML.                           |
 | `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                                                               |
 | `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                              |
-| any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md) for the procedure details. |
+| any of the above on a partitioned parent               | Per-partition locks as the operation requires (see [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md)) | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+. |
 
 None of these scans or rewrites is bounded by `statement_duration`: size the
 maintenance window for the work itself, and expect other sessions' `lock_timeout`
@@ -474,7 +474,7 @@ against:
 
 | Component  | Versions                                                                                                         |
 |------------|------------------------------------------------------------------------------------------------------------------|
-| PostgreSQL | 17, 18, 19 (CI runs the suite against `postgres:17-alpine` … `postgres:19-alpine`; releases are built on 17) |
+| PostgreSQL | 17, 18, 19 (CI runs the suite against `postgres:17-alpine` … `postgres:19-alpine`; releases verify the full matrix and deploy the PG 17 build). Partitioned-source foreign keys require PostgreSQL 18+. |
 | Liquibase  | 5.0.x (built against 5.0.4)                                                                                      |
 | Java       | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java)                      |
 

@@ -260,6 +260,10 @@ the referenced table). The constraint name
 must be at most 63 bytes (`22023`), as for `ensure_check_constraint`; the source
 and referenced relations must be ordinary or partitioned tables (`relkind`
 `r`/`p`), otherwise a missing relation raises `42P01` and a non-table `42809`.
+A partitioned source table is rejected with `0A000` before any lock on
+PostgreSQL 17 and earlier, because PostgreSQL 18 is the first release that
+supports NOT VALID foreign keys on partitioned tables; on PostgreSQL 18+ the
+add and validate steps work on a partitioned source as on an ordinary table.
 
 Even a `NOT VALID` foreign key requires the referenced columns to be covered by
 a unique index or constraint (a bare unique index is accepted). The procedure

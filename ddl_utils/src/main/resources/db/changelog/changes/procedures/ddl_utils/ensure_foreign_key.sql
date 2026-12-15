@@ -19,6 +19,7 @@ DECLARE
     l_constraint_oid      oid;
     l_existing_definition text;
     l_column_name         text;
+    l_relkind             text;
 BEGIN
     -- Fail immediately, before any lock or advisory lock, when called inside an
     -- explicit transaction block (2D000). In the supported autocommit CALL this
@@ -82,6 +83,22 @@ BEGIN
             i_table_name => i_table_name,
             i_context => 'ddl_utils.ensure_foreign_key',
             i_relation_label => 'table');
+
+    -- PostgreSQL supports NOT VALID foreign keys on a partitioned source only
+    -- from version 18. Fail before the advisory lock or any table lock on 17
+    -- and earlier, with a clear feature-not-supported error.
+    IF pg_catalog.current_setting('server_version_num')::integer < 180000 THEN
+        SELECT c.relkind::text
+        INTO l_relkind
+        FROM pg_catalog.pg_class AS c
+        WHERE c.oid = l_relation;
+        IF l_relkind = 'p' THEN
+            RAISE EXCEPTION
+                'ddl_utils.ensure_foreign_key: cannot add a NOT VALID foreign key to partitioned table %.% before PostgreSQL 18',
+                i_schema_name, i_table_name
+                USING ERRCODE = '0A000';
+        END IF;
+    END IF;
 
     -- The definitions are compared as a column mapping, which only makes sense
     -- for equal-length lists; reject mismatched lengths up front instead of
