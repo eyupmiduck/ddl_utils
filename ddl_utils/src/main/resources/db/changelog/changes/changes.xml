@@ -9,6 +9,19 @@
          schema work. Routine, procedure and trigger changesets use runOnChange
          and their object files are edited in place. -->
 
+    <!-- No-op forward; its frozen rollback restores the database-wide default
+         PUBLIC privileges that 999-grant-privileges revoked. It runs before
+         008-restrict-default-privileges so the step-wise rollback sees its
+         baseline state; 008's rollback restores the same defaults after 999's
+         rollback in reverse order. -->
+    <changeSet id="999-default-privileges-parity" author="lee.horner" dbms="postgresql">
+        <sqlFile path="sql_changes/999-default-privileges-parity.sql" relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/999-default-privileges-parity-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Fail fast, before any DDL, when the documented role setup was skipped:
          every grant below assumes ddl_utils_caller exists, and without this
          check the failure would come from the last changeset after every object
@@ -90,6 +103,15 @@
         </rollback>
     </changeSet>
 
+    <!-- Table and view row types do not inherit database-wide default ACLs. -->
+    <changeSet id="009-restrict-row-type-privileges" author="lee.horner" dbms="postgresql">
+        <sqlFile path="sql_changes/009-restrict-row-type-privileges.sql" relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/009-restrict-row-type-privileges-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <!-- Stored routines: one changeset each, one file per routine. -->
     <include file="functions.xml" relativeToChangelogFile="true"/>
     <include file="procedures.xml" relativeToChangelogFile="true"/>
@@ -98,6 +120,18 @@
          so they run after the functions include. New tables created by later
          changesets must attach the same trigger. -->
     <include file="triggers.xml" relativeToChangelogFile="true"/>
+
+    <!-- Reversible revoke of the database-wide default PUBLIC privileges. It
+         sits after the object-creating includes, like 999-grant-privileges, so
+         objects created before it are not affected by the default change; the
+         rollback restores the defaults after this changeset is undone. -->
+    <changeSet id="008-restrict-default-privileges" author="lee.horner" dbms="postgresql">
+        <sqlFile path="sql_changes/008-restrict-default-privileges.sql" relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/008-restrict-default-privileges-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
 
     <!-- The caller grants for the changesets released before the foreign-key
          lock helpers. This changeset is frozen: do not edit it or its SQL. It
@@ -153,17 +187,6 @@
                  relativeToChangelogFile="true"/>
         <rollback>
             <sqlFile path="rollback/999-grant-privileges-for-convergence-rollback.sql"
-                     relativeToChangelogFile="true"/>
-        </rollback>
-    </changeSet>
-
-    <!-- No-op forward; its rollback restores the database-wide default PUBLIC
-         privileges that 999-grant-privileges revoked. It is after 999 so the
-         rollback runs first, before 999's rollback. -->
-    <changeSet id="999-default-privileges-parity" author="lee.horner" dbms="postgresql">
-        <sqlFile path="sql_changes/999-default-privileges-parity.sql" relativeToChangelogFile="true"/>
-        <rollback>
-            <sqlFile path="rollback/999-default-privileges-parity-rollback.sql"
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>
