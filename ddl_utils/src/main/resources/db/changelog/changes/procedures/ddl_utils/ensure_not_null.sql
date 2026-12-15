@@ -185,8 +185,22 @@ BEGIN
                         COMMIT;
                     END IF;
                 WHEN 3 THEN -- Step 3: SET NOT NULL. The valid CHECK lets PostgreSQL skip
-                -- its own scan.
+                -- its own scan. Fail closed if the proof vanished or is no longer
+                -- valid in the gap (external DDL): SET NOT NULL would otherwise
+                -- perform a full-scan under ACCESS EXCLUSIVE, breaking the
+                -- procedure's scan-avoiding guarantee.
                     IF NOT l_already_not_null THEN
+                        IF NOT EXISTS (SELECT 1
+                                       FROM pg_catalog.pg_constraint AS c
+                                       WHERE c.conname = l_constraint_name
+                                         AND c.conrelid = l_relation
+                                         AND c.contype = 'c'
+                                         AND c.convalidated) THEN
+                            RAISE EXCEPTION
+                                'ddl_utils.ensure_not_null: proof constraint % is missing or not validated for %.%; re-run the call',
+                                l_constraint_name, i_schema_name, i_table_name
+                                USING ERRCODE = '55000';
+                        END IF;
                         PERFORM ddl_utils_lib.set_not_null(
                                 i_schema_name => i_schema_name,
                                 i_table_name => i_table_name,

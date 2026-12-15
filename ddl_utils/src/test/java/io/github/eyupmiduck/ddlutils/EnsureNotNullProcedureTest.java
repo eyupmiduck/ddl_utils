@@ -273,6 +273,40 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
+     * If the validated proof disappears between steps 2 and 3, the procedure
+     * fails closed with 55000 instead of running a full-scan SET NOT NULL under
+     * ACCESS EXCLUSIVE; the column stays nullable and a re-run completes it.
+     */
+    @Test
+    void failsClosedWhenTheProofDisappearsBeforeSetNotNull() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            gate.pauseAfterStep(2);
+            String proof = notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note");
+            assertValidated(PUBLIC_SCHEMA, target(), proof);
+
+            dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                    + " DROP CONSTRAINT " + quoteIdentifier(proof));
+            Throwable failure = gate.resume();
+
+            assertEquals("55000", sqlState(failure),
+                    () -> "a missing proof before SET NOT NULL must fail closed: " + failure);
+            assertNullable(PUBLIC_SCHEMA, target(), "note");
+            assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        }
+
+        callEnsureNotNull();
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
      * Terminating the backend after step 1 committed leaves the partial proof
      * in place; a re-run completes validation, SET NOT NULL and cleanup.
      */

@@ -114,9 +114,10 @@ the catalog before acting:
 - A relation dropped and recreated under the same name is treated as the target
   relation: the procedures address tables by name, not OID. Do not replace a
   table while a committed procedure is in flight on it.
-- `ensure_not_null` raises `55000` if the column was made nullable between the
-  `SET NOT NULL` step and cleanup, and leaves the temporary proof in place. A
-  re-run sets `NOT NULL` again and removes the proof.
+- `ensure_not_null` raises `55000` if the temporary proof is missing or not
+  validated before `SET NOT NULL`, or if the column was made nullable between
+  the `SET NOT NULL` step and cleanup; a re-run re-establishes the proof and
+  completes the column.
 - `ensure_foreign_key` compares the stored definition with the caller's column
   names. A column renamed in the gap makes the stored definition use the new
   name, so step 2 raises `42710` and leaves the key `NOT VALID`; re-run with the
@@ -169,7 +170,10 @@ name-addressed, so a relation dropped or renamed in the gap fails closed with
    already valid.
 3. `ddl_utils_lib.set_not_null(<col>)` — skips its scan because the valid
    `CHECK` proves the column non-null. Skipped when the column is already
-   `NOT NULL`.
+   `NOT NULL`. If the proof constraint has vanished or is not validated in the
+   gap (external DDL), the call raises `55000` instead of falling back to a
+   full-scan `SET NOT NULL` under `ACCESS EXCLUSIVE`; a re-run recreates and
+   validates the proof.
 4. `ddl_utils_lib.drop_constraint(<tmp>)` — cleanup; runs when the temporary
    proof still exists **and the column is still `NOT NULL`**, so a leftover
    constraint is removed and a concurrent call's cleanup is not repeated. If
