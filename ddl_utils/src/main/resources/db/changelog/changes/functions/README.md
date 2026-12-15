@@ -500,7 +500,10 @@ RETURNS void
 `alter_table` or `lock_foreign_key_tables` with a bounded per-attempt
 `lock_timeout` and the retry budget `i_statement_duration`, restoring the
 caller's `lock_timeout` on success. It is the only routine that executes
-dynamic SQL. The budget bounds lock acquisition only; once the statement has
+caller-influenced statement text (the statement built by `alter_table` or
+`lock_foreign_key_tables`); `add_identity` also uses `EXECUTE` for its own
+catalog-built `max()` scan with `%I`-quoted identifiers, never caller SQL. The
+budget bounds lock acquisition only; once the statement has
 its locks it may run for as long as it needs. While it runs, it sets the
 session's `application_name` to `ddl_utils:<context>` (truncated to 63 bytes)
 so the operation is visible in `pg_stat_activity`, and restores the caller's
@@ -1054,7 +1057,9 @@ is rejected with `22023`. Requires READ COMMITTED isolation (READ UNCOMMITTED is
 treated as such); REPEATABLE READ/SERIALIZABLE raise `0A000` because the
 sequence-max scan uses the caller's snapshot. The column must be `NOT NULL`; the
 sequence is advanced past the current maximum (or started at 1 when the maximum
-is below 1), and the scan runs under `ACCESS EXCLUSIVE`. The `max()` scan runs
+is below 1), and the scan runs under `ACCESS EXCLUSIVE`. The `max()` scan is a
+catalog-built `EXECUTE` statement whose column and table identifiers are quoted
+with `%I` (no caller-supplied SQL is interpolated). The `max()` scan runs
 with `row_security = off`, so under `FORCE ROW LEVEL SECURITY` (where an owner
 would otherwise see only policy-visible rows and start the sequence below
 hidden ids) the call fails closed with `42501` instead of silently producing a

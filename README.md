@@ -149,9 +149,12 @@ Liquibase loads two application schemas:
 - **`ddl_utils_lib`** — generic helpers that take the settings explicitly (the
   same operations, plus `validate_constraint` and `has_top_level_comma`).
   `execute_with_lock_retry` is the internal runner they build on: it executes
-  the statement built by `alter_table` or `lock_foreign_key_tables`, and it is
-  the only routine that executes dynamic SQL. Callers should prefer the
-  structured operations so the fragment is built from validated identifiers.
+  the caller-influenced statement text built by `alter_table` or
+  `lock_foreign_key_tables`, and it is the only routine that executes
+  caller-influenced statement text. `add_identity` also uses `EXECUTE` for its
+  own catalog-built `max()` scan, with the column and table quoted with `%I`;
+  it does not accept caller SQL. Callers should prefer the structured
+  operations so the fragment is built from validated identifiers.
 
 Liquibase's own tracking tables are kept out of both schemas: they live in a
 dedicated `liquibase` schema as `liquibase.ddl_utils_databasechangelog` and

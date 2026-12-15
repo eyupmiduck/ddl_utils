@@ -246,8 +246,10 @@ Liquibase section.
   `format('... %I ...', ...)` and literals with `%L`, and reject input that
   cannot be safely parameterized (for example an `ALTER TABLE` fragment with
   multiple statements or comments). `ddl_utils_lib.execute_with_lock_retry` is
-  the only routine that executes dynamic SQL; the statement it runs is built by
-  `alter_table` or `lock_foreign_key_tables` from validated identifiers.
+  the only routine that executes caller-influenced statement text; the
+  statement it runs is built by `alter_table` or `lock_foreign_key_tables` from
+  validated identifiers. `add_identity` also uses `EXECUTE` for its
+  catalog-built `max()` scan, with `%I`-quoted identifiers and no caller SQL.
 - Schema-qualify objects or set `search_path` explicitly so a routine behaves
   the same regardless of the caller's `search_path`.
 - Routines run inside the caller's transaction: use `SET LOCAL` for

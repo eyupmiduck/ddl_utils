@@ -19,9 +19,11 @@ DECLARE
     l_last_error                text;
     l_single_attempt            boolean;
 BEGIN
-    -- The only routine that executes dynamic SQL. alter_table builds the
-    -- statement from a validated fragment, and lock_foreign_key_tables builds it
-    -- from validated identifiers and an allow-listed lock mode. The function is
+    -- The only routine that executes caller-influenced statement text.
+    -- alter_table builds the statement from a validated fragment, and
+    -- lock_foreign_key_tables builds it from validated identifiers and an
+    -- allow-listed lock mode (add_identity's catalog-built max() scan also uses
+    -- EXECUTE, but only with %I-quoted identifiers). The function is
     -- SECURITY INVOKER, so a direct caller already holds the privileges the
     -- statement uses. PlpgsqlCheckTest allow-lists the security warning for the
     -- EXECUTE below.
