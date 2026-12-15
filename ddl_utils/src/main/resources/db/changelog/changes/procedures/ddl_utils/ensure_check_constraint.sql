@@ -190,5 +190,9 @@ END;
 $$;
 
 COMMENT ON PROCEDURE ddl_utils.ensure_check_constraint IS
-    'Adds a CHECK constraint as NOT VALID and then validates it, committing '
-        'between steps. Call it outside a transaction block (autocommit).';
+    'Adds a CHECK constraint as NOT VALID (ACCESS EXCLUSIVE) and then validates '
+        'it (SHARE UPDATE EXCLUSIVE), committing between steps. On a partitioned '
+        'parent both steps recurse to every partition, each lock acquisition has '
+        'its own ddl_lock_timeout, and one attempt''s cumulative wait can reach '
+        'N * ddl_lock_timeout while holding the parent and earlier partitions. '
+        'Call it outside a transaction block (autocommit).';

@@ -48,6 +48,17 @@ partition. The top-level
 has the same table with the full rationale. The routines deliberately never set
 `statement_timeout`: callers that need a hard execution cap set it themselves.
 
+On a partitioned parent the recursion locks the parent and every partition one
+at a time. Each lock acquisition gets its own `ddl_lock_timeout`; while an
+attempt waits on partition *k* it already holds the parent and earlier
+partitions, so one attempt's wait can be up to *N* × `ddl_lock_timeout` and
+exceed both the per-attempt timeout and the `statement_duration` retry budget
+(checked only after an attempt fails). `VALIDATE CONSTRAINT` takes `SHARE
+UPDATE EXCLUSIVE` on the parent and each partition (plus `ROW SHARE` on the
+referenced table for a foreign key), not `ACCESS EXCLUSIVE`; the table
+operations listed above take `ACCESS EXCLUSIVE` on each partition. Adding a
+foreign key with a partitioned source requires PostgreSQL 18+.
+
 | Call                                                   | Lock held after acquisition                                                                                 | Why                                                                                                                                                                                                                |
 |--------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                       |

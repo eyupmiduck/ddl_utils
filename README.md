@@ -102,6 +102,26 @@ and a partitioned parent multiplies that across every partition:
 | `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                              |
 | any of the above on a partitioned parent               | Per-partition locks as the operation requires (see [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md)) | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+. |
 
+### Partitioned parents: per-partition locks and cumulative waits
+
+PostgreSQL's `ALTER TABLE` recursion locks the parent and every partition one at
+a time. Each lock acquisition is bounded by `ddl_lock_timeout` **separately**,
+not the whole attempt: while an attempt waits on partition *k* it already holds
+the parent and partitions 1..*k*-1, so one attempt can block traffic for up to
+*N* × `ddl_lock_timeout` on an *N*-partition parent and can exceed the single
+per-attempt timeout. `statement_duration` is checked only after an attempt fails,
+so a cumulative per-partition wait is not capped by it either. The per-operation
+modes on a partitioned parent are:
+
+- `ADD COLUMN`, `DROP COLUMN`, `ADD CONSTRAINT`, `DROP CONSTRAINT`, `SET NOT
+  NULL` and other table rewrites take `ACCESS EXCLUSIVE` on the parent and each
+  partition.
+- `VALIDATE CONSTRAINT` takes `SHARE UPDATE EXCLUSIVE` on the parent and each
+  partition (and `ROW SHARE` on the referenced table for a foreign key, which
+  `ensure_foreign_key` pre-locks with that table's settings); it does not block
+  DML on either table or the partitions.
+- Adding a foreign key with a partitioned source requires PostgreSQL 18+.
+
 None of these scans or rewrites is bounded by `statement_duration`: size the
 maintenance window for the work itself, and expect other sessions' `lock_timeout`
 to fire while the lock is held. `ddl_utils_lib.validate_constraint` and the

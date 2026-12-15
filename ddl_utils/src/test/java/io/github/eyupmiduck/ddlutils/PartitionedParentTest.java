@@ -1,10 +1,17 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import org.jooq.DSLContext;
+import org.jooq.Record;
+import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -81,6 +88,56 @@ class PartitionedParentTest extends PostgresTestBase {
             Routines.ensureCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, parent,
                     "pp_present", "value IS NOT NULL");
             assertValidated(PUBLIC_SCHEMA, parent, "pp_present");
+        } finally {
+            dropParent(parent);
+        }
+    }
+
+    /**
+     * VALIDATE CONSTRAINT on a partitioned parent takes SHARE UPDATE EXCLUSIVE
+     * (never ACCESS EXCLUSIVE) on the parent and every partition, matching the
+     * documented per-partition lock mode.
+     */
+    @Test
+    void validateConstraintOnPartitionedParentTakesShareUpdateExclusiveOnPartitions() throws Exception {
+        String parent = "partitioned_validate_parent";
+        createRangePartitioned(parent);
+        try {
+            Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, parent,
+                    "pp_present", "value IS NOT NULL");
+            try (Connection tx = openTestConnection()) {
+                tx.setAutoCommit(false);
+                DSLContext txc = DSL.using(tx, SQLDialect.POSTGRES);
+                executeStatement(tx, "ALTER TABLE " + PUBLIC_SCHEMA + "." + parent
+                        + " VALIDATE CONSTRAINT pp_present");
+                int pid = backendPid(tx);
+
+                List<Record> rows = txc.fetch("""
+                        SELECT c.relname, l.mode
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND l.granted
+                          AND n.nspname = ?
+                          AND c.relname IN (?, ?, ?)
+                        ORDER BY c.relname, l.mode
+                        """, pid, PUBLIC_SCHEMA, parent, parent + "_1", parent + "_2");
+                Map<String, java.util.List<String>> modes = new LinkedHashMap<>();
+                for (Record row : rows) {
+                    modes.computeIfAbsent(row.get("relname", String.class), key -> new java.util.ArrayList<>())
+                            .add(row.get("mode", String.class));
+                }
+                assertEquals(3, modes.size(),
+                        () -> "parent and both partitions should be observed in pg_locks: " + modes);
+                for (String table : List.of(parent, parent + "_1", parent + "_2")) {
+                    assertEquals(List.of("ShareUpdateExclusiveLock"), modes.get(table),
+                            () -> "validate should hold only SHARE UPDATE EXCLUSIVE on " + table
+                                    + ": " + modes);
+                }
+                tx.rollback();
+            }
         } finally {
             dropParent(parent);
         }

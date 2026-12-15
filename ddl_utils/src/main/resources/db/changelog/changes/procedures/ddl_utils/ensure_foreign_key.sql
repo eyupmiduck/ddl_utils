@@ -357,6 +357,10 @@ $$;
 COMMENT ON PROCEDURE ddl_utils.ensure_foreign_key IS
     'Adds a foreign key as NOT VALID and then validates it, committing between '
         'steps. The add and validate steps pre-lock both tables with each '
-        'table''s own settings. The referenced columns must be covered by a '
-        'unique index or constraint. Call it outside a transaction block '
-        '(autocommit).';
+        'table''s own settings. On a partitioned source (PostgreSQL 18+) each '
+        'partition lock acquisition has its own ddl_lock_timeout, so one '
+        'attempt''s cumulative wait can reach N * ddl_lock_timeout while holding '
+        'the parent and earlier partitions; a partitioned source is rejected '
+        'with 0A000 before PostgreSQL 18. The referenced columns must be '
+        'covered by a unique index or constraint. Call it outside a transaction '
+        'block (autocommit).';

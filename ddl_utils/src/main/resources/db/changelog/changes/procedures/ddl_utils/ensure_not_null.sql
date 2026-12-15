@@ -45,8 +45,11 @@ BEGIN
             i_table_name => i_table_name);
 
     -- A partitioned parent ('p') is accepted, but the ADD/VALIDATE/SET/DROP
-    -- steps recurse to every partition; the lock/retry settings below bound the
-    -- parent statement only, not the per-partition locks and scans.
+    -- steps recurse to every partition. Each partition lock acquisition gets
+    -- its own ddl_lock_timeout, and one attempt can hold the parent and earlier
+    -- partitions while waiting on later ones, so the cumulative wait can reach
+    -- N * ddl_lock_timeout; the ADD/SET/DROP steps take ACCESS EXCLUSIVE on
+    -- each partition while VALIDATE takes SHARE UPDATE EXCLUSIVE there.
     l_relation := ddl_utils_lib.resolve_table_relation(
             i_schema_name => i_schema_name,
             i_table_name => i_table_name,
@@ -246,5 +249,8 @@ $$;
 COMMENT ON PROCEDURE ddl_utils.ensure_not_null IS
     'Makes a column NOT NULL without holding ACCESS EXCLUSIVE across the scan. '
         'All three identifiers must be at most 63 bytes. For a partitioned table '
-        'the operation recurses to every partition and the lock/retry settings '
-        'bound only the parent statement.';
+        'the operation recurses to every partition: each partition lock '
+        'acquisition has its own ddl_lock_timeout, so one attempt''s cumulative '
+        'wait can reach N * ddl_lock_timeout while holding the parent and '
+        'earlier partitions; VALIDATE uses SHARE UPDATE EXCLUSIVE on each '
+        'partition, while ADD/SET/DROP use ACCESS EXCLUSIVE there.';

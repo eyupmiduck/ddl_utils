@@ -192,12 +192,17 @@ VALID` does not count as already done: the procedure runs the proof path and
 validates both constraints, so existing NULLs fail with `23514` and a clean
 column ends with `convalidated = true`.
 
-A partitioned parent (`relkind` `p`) is accepted, but `ADD CONSTRAINT`,
-`VALIDATE CONSTRAINT`, `SET NOT NULL` and `DROP CONSTRAINT` recurse to every
-partition and each partition is locked `ACCESS EXCLUSIVE` for its statement.
-The lock/retry settings bound only the parent statement, so the
-no-long-`ACCESS EXCLUSIVE` guarantee does not cover the partitions; account for
-them in the maintenance window.
+A partitioned parent (`relkind` `p`) is accepted, but every `ALTER TABLE`
+recurses to every partition. `ADD CONSTRAINT`, `SET NOT NULL` and `DROP
+CONSTRAINT` take `ACCESS EXCLUSIVE` on the parent and each partition, whereas
+`VALIDATE CONSTRAINT` takes `SHARE UPDATE EXCLUSIVE` on the parent and each
+partition (and `ROW SHARE` on a foreign key's referenced table), so validation
+does not block DML. Each lock acquisition is bounded separately by
+`ddl_lock_timeout`; while one attempt waits on partition *k* it already holds
+the parent and partitions 1..*k*-1, so a single attempt's cumulative wait can
+reach *N* × `ddl_lock_timeout` and exceed both the per-attempt timeout and the
+`statement_duration` budget (checked only after an attempt fails). Account for
+the per-partition lock window in the maintenance schedule.
 
 ### `ddl_utils.ensure_check_constraint(i_schema_name, i_table_name, i_constraint_name, i_check_expression)`
 
