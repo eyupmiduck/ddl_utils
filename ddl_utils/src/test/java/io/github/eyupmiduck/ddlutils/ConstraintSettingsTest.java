@@ -183,4 +183,39 @@ class ConstraintSettingsTest extends PostgresTestBase {
                 "a call that gave up must not have created the foreign key");
     }
 
+    /**
+     * Dropping a foreign key resolves the referenced table's own settings too:
+     * an ACCESS SHARE lock on the referenced table makes drop_constraint give
+     * up within the referenced table's distinct budget while leaving the key in
+     * place.
+     */
+    @Test
+    void dropForeignKeyUsesReferencedTableLockSettings() throws Exception {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT VALID");
+
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, REFERENCED, "ACCESS SHARE",
+                () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "fk_parent"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a failed drop must leave the foreign key in place");
+    }
+
+    /**
+     * drop_constraint_if_exists has the same referenced-table budget and lock
+     * behaviour for an existing foreign key.
+     */
+    @Test
+    void dropForeignKeyIfExistsUsesReferencedTableLockSettings() throws Exception {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent_if_exists FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT VALID");
+
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, REFERENCED, "ACCESS SHARE",
+                () -> Routines.dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "fk_parent_if_exists"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent_if_exists"),
+                "a failed drop must leave the foreign key in place");
+    }
+
 }

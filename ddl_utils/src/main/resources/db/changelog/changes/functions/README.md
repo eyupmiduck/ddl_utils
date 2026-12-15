@@ -1080,9 +1080,10 @@ RETURNS void
 with each table's own `lock_timeout` and retry settings, in OID order so
 reciprocal calls cannot deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE`
 for both modes; `VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the
-source and `ROW SHARE` for the referenced table. A self-referencing key locks
-once, in the stronger of the two requested modes (so a self-FK validate takes
-`SHARE UPDATE EXCLUSIVE`, which does not block DML).
+source and `ROW SHARE` for the referenced table. Dropping a foreign key uses
+`ACCESS EXCLUSIVE` on both tables. A self-referencing key locks once, in the
+stronger of the two requested modes (so a self-FK validate takes `SHARE UPDATE
+EXCLUSIVE`, which does not block DML).
 
 Both `LOCK TABLE`s run inside one `execute_with_lock_retry` attempt (its
 exception subtransaction), with each table's `lock_timeout` set immediately
@@ -1148,6 +1149,10 @@ RETURNS void
 `IF EXISTS`, so a wrong name fails. It emits `RESTRICT` (the default), so a
 primary key or unique constraint that a foreign key references fails with
 `2BP01`; drop the dependent foreign keys first (there is no `CASCADE` option).
+When the target is a foreign key, dropping it takes `ACCESS EXCLUSIVE` on the
+referenced table too; the lib helper pre-locks both tables atomically with the
+same settings, and `ddl_utils.drop_constraint` resolves each table's own
+settings and pre-locks both with them in OID order.
 
 ###
 
@@ -1165,7 +1170,10 @@ RETURNS void
 and is a no-op otherwise. The absent case returns before taking the
 `ACCESS EXCLUSIVE` lock; the ALTER uses `DROP CONSTRAINT IF EXISTS`, so a
 concurrent external drop is also a no-op. It keeps `RESTRICT` semantics: a
-dependent foreign key still fails with `2BP01`.
+dependent foreign key still fails with `2BP01`. When the existing constraint
+is a foreign key, it pre-locks the referenced table too (`ACCESS EXCLUSIVE`):
+the lib helper uses one settings set for both, and the `ddl_utils` wrapper
+resolves each table's own settings.
 
 ###
 

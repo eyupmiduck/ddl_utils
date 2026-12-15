@@ -232,7 +232,7 @@ class LockForeignKeyTablesTest extends PostgresTestBase {
     @Test
     void rejectsModesOutsideTheAllowList() {
         assertSqlState("22023", () -> Routines.lockForeignKeyTables(dsl.configuration(),
-                PUBLIC_SCHEMA, SOURCE, "access exclusive", 100, 10, 1000,
+                PUBLIC_SCHEMA, SOURCE, "access share", 100, 10, 1000,
                 PUBLIC_SCHEMA, REFERENCED, "share row exclusive", 100, 10, 1000));
         assertSqlState("22023", () -> Routines.lockForeignKeyTables(dsl.configuration(),
                 PUBLIC_SCHEMA, SOURCE, "share row exclusive", 100, 10, 1000,

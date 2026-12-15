@@ -12,7 +12,9 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.drop_constraint_if_exists(
 AS
 $$
 DECLARE
-    l_relation regclass;
+    l_relation          regclass;
+    l_referenced_schema text;
+    l_referenced_table  text;
 BEGIN
     PERFORM ddl_utils_lib.assert_identifier_length(
             i_value => i_constraint_name,
@@ -32,6 +34,36 @@ BEGIN
                    WHERE c.conrelid = l_relation
                      AND c.conname = i_constraint_name) THEN
         RETURN;
+    END IF;
+
+    -- Dropping a foreign key also takes ACCESS EXCLUSIVE on the referenced
+    -- table; pre-lock both atomically with the same settings for a direct lib
+    -- call. The ddl_utils wrapper resolves each table's own settings first.
+    SELECT rn.nspname::text, rc.relname::text
+    INTO l_referenced_schema, l_referenced_table
+    FROM pg_catalog.pg_constraint AS c
+             JOIN pg_catalog.pg_class AS rc ON rc.oid = c.confrelid
+             JOIN pg_catalog.pg_namespace AS rn ON rn.oid = rc.relnamespace
+    WHERE c.conrelid = l_relation
+      AND c.conname = i_constraint_name
+      AND c.contype = 'f'
+      AND c.confrelid <> c.conrelid;
+
+    IF FOUND THEN
+        PERFORM ddl_utils_lib.lock_foreign_key_tables(
+                i_schema_name => i_schema_name,
+                i_table_name => i_table_name,
+                i_lock_mode => 'access exclusive',
+                i_ddl_lock_timeout => i_ddl_lock_timeout,
+                i_sleep_time => i_sleep_time,
+                i_statement_duration => i_statement_duration,
+                i_referenced_schema_name => l_referenced_schema,
+                i_referenced_table_name => l_referenced_table,
+                i_referenced_lock_mode => 'access exclusive',
+                i_referenced_ddl_lock_timeout => i_ddl_lock_timeout,
+                i_referenced_sleep_time => i_sleep_time,
+                i_referenced_statement_duration => i_statement_duration
+                );
     END IF;
 
     PERFORM ddl_utils_lib.alter_table(
@@ -56,4 +88,5 @@ COMMENT ON FUNCTION ddl_utils_lib.drop_constraint_if_exists(
     'Drops a same-named constraint of any kind when it exists and is a no-op '
         'otherwise. It keeps RESTRICT semantics: a dependent foreign key still '
         'fails with 2BP01. The ALTER uses DROP CONSTRAINT IF EXISTS so a '
-        'concurrent external drop is also a no-op.';
+        'concurrent external drop is also a no-op. Dropping an existing foreign '
+        'key pre-locks both tables in ACCESS EXCLUSIVE with the same settings.';

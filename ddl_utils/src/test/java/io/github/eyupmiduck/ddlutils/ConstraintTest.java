@@ -32,6 +32,24 @@ class ConstraintTest extends PostgresTestBase {
     }
 
     /**
+     * Dropping a foreign key with the direct lib helper pre-locks the
+     * referenced table in ACCESS EXCLUSIVE too, so its explicit lock budget
+     * bounds contention there instead of waiting on the referencing table's
+     * lock settings alone.
+     */
+    @Test
+    void dropForeignKeyPreLocksReferencedTableInAccessExclusive() throws Exception {
+        addForeignKey("fk_parent", new String[]{"parent_id"}, REFERENCED, new String[]{"id"});
+
+        assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + REFERENCED, "ACCESS SHARE",
+                150, 40, 700, 2500,
+                () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "fk_parent", 150, 40, 700));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a failed drop must leave the foreign key in place");
+    }
+
+    /**
      * add_check_constraint creates the constraint as NOT VALID, so existing
      * violating rows do not fail the call.
      */

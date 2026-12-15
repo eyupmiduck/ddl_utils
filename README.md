@@ -164,7 +164,10 @@ The helpers cover:
   resolves and honours both tables' settings and pre-locks both atomically in a
   deterministic OID order: a timeout on the second table releases the first
   before the retry sleep rather than holding it through the other table's
-  budget. The scan step is `ddl_utils_lib.validate_constraint`
+  budget. Dropping a foreign key takes `ACCESS EXCLUSIVE` on both tables, so
+  `drop_constraint` and `drop_constraint_if_exists` resolve and honour the
+  referenced table's settings and pre-lock both in the same way (their
+  `ddl_utils_lib` forms take one settings set for both tables). The scan step is `ddl_utils_lib.validate_constraint`
   (`SHARE UPDATE EXCLUSIVE` on the source table; for a foreign key it also
   takes `ROW SHARE` on the referenced table, which does not block DML, and
   `ensure_foreign_key` pre-locks it with that table's settings). It has no
