@@ -1010,7 +1010,11 @@ is rejected with `22023`. Requires READ COMMITTED isolation (READ UNCOMMITTED is
 treated as such); REPEATABLE READ/SERIALIZABLE raise `0A000` because the
 sequence-max scan uses the caller's snapshot. The column must be `NOT NULL`; the
 sequence is advanced past the current maximum (or started at 1 when the maximum
-is below 1), and the scan runs under `ACCESS EXCLUSIVE`.
+is below 1), and the scan runs under `ACCESS EXCLUSIVE`. The `max()` scan runs
+with `row_security = off`, so under `FORCE ROW LEVEL SECURITY` (where an owner
+would otherwise see only policy-visible rows and start the sequence below
+hidden ids) the call fails closed with `42501` instead of silently producing a
+too-low sequence.
 
 ### `ddl_utils_lib.drop_identity(i_schema_name, i_table_name, i_column_name, i_if_exists, settings...)`
 
