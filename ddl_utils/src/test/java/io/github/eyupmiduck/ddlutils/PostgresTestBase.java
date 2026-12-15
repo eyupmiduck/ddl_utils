@@ -9,6 +9,7 @@ import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.function.Executable;
 
 import java.sql.Connection;
@@ -286,6 +287,30 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
             assertDoesNotThrow(call::execute,
                     "a convergence no-op must succeed while the table is locked");
         }
+    }
+
+    /**
+    /**
+     * Skips the calling test when the server rejects disabling
+     * {@code standard_conforming_strings} (PostgreSQL 19 raises 0A000 for
+     * non-standard string literals). On PostgreSQL 17 and 18 the setting can be
+     * turned off and the test continues.
+     */
+    protected void assumeStandardConformingStringsCanBeDisabled() {
+        boolean supported = false;
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("SET LOCAL standard_conforming_strings = off");
+                supported = true;
+            } catch (SQLException ignored) {
+                // A server that removed non-standard string literals rejects the SET.
+            }
+        } catch (SQLException ignored) {
+            // Opening the probe connection failed; treat as unsupported and skip.
+        }
+        Assumptions.assumeTrue(supported,
+                "standard_conforming_strings=off is not supported by this server");
     }
 
     /**

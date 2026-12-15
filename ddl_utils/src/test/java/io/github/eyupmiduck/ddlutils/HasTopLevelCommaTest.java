@@ -1,6 +1,8 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -134,6 +136,21 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     }
 
     /**
+     * With {@code standard_conforming_strings = off}, the backslash escapes the
+     * quote in an ordinary string literal, so the comma after it stays inside
+     * the literal instead of being top-level.
+     */
+    @Test
+    void honorsStandardConformingStringsOff() {
+        assumeStandardConformingStringsCanBeDisabled();
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL standard_conforming_strings = off");
+            assertFalse(hasTopLevelComma(tx.configuration(), "'a\\', x'"));
+        });
+    }
+
+    /**
      * A stray closing delimiter at depth 0 is clamped, so the following comma is
      * still detected as top-level. Unterminated constructs are conservatively
      * treated as swallowing the rest of the value (the SQL is invalid anyway).
@@ -171,7 +188,11 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     }
 
     private boolean hasTopLevelComma(String value) {
-        Boolean result = Routines.hasTopLevelComma(dsl.configuration(), value);
+        return hasTopLevelComma(dsl.configuration(), value);
+    }
+
+    private boolean hasTopLevelComma(org.jooq.Configuration configuration, String value) {
+        Boolean result = Routines.hasTopLevelComma(configuration, value);
         assertNotNull(result, "has_top_level_comma must not return SQL NULL");
         return result;
     }

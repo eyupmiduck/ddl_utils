@@ -500,14 +500,17 @@ i_top_level_only ddl_utils.non_null_boolean
 RETURNS boolean
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. True when the value contains one of the tokens
+`STABLE`, `SECURITY INVOKER`. True when the value contains one of the tokens
 in code (outside parentheses-nested groups, strings, quoted identifiers,
 dollar-quoted literals and comments), optionally only at bracket depth 0. A
 dollar-quote tag only opens at a token boundary: a `$` following an
 identifier-continuation character is part of the identifier (for example
-`a$q$`), not a dollar-quote opener. The scanner is shared by `alter_table`'s
-statement-separator guard and `has_top_level_comma`. A NULL value returns
-false.
+`a$q$`), not a dollar-quote opener. Ordinary string lexing honors the session's
+`standard_conforming_strings` setting: when it is `off`, a backslash escapes
+the next character (E-strings always treat a backslash as an escape), so the
+function is `STABLE` rather than `IMMUTABLE`. The scanner is shared by
+`alter_table`'s statement-separator guard and `has_top_level_comma`. A NULL
+value returns false.
 
 ### `ddl_utils_lib.has_top_level_comma(i_value)`
 
@@ -516,11 +519,12 @@ i_value text
 RETURNS boolean
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. True when the value contains a comma outside
+`STABLE`, `SECURITY INVOKER`. True when the value contains a comma outside
 parentheses, brackets or a string literal. It uses the same lexical scanner as
 `has_unquoted_token`, so a `$` following an identifier-continuation character
-is part of the identifier rather than a dollar-quote opener. Used to reject
-defaults that could append DDL clauses.
+is part of the identifier rather than a dollar-quote opener, and its string
+lexing follows `standard_conforming_strings`; that dependency makes it
+`STABLE`. Used to reject defaults that could append DDL clauses.
 
 ### `ddl_utils_lib.assert_one_based(i_values, i_context)`
 
@@ -589,11 +593,12 @@ i_context ddl_utils.non_null_text
 RETURNS void
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Raises `22023` when the value contains a
+`STABLE`, `SECURITY INVOKER`. Raises `22023` when the value contains a
 top-level comma (one that could append another `ALTER TABLE` action). It uses
 `has_top_level_comma`'s lexical rules, including identifier suffix dollar
-signs. A NULL value means "no `DEFAULT` clause" and returns without error. Used
-by `add_check_constraint`, `add_columns` and `set_column_default`.
+signs and the `standard_conforming_strings` dependency; it is `STABLE` for
+that reason. A NULL value means "no `DEFAULT` clause" and returns without
+error. Used by `add_check_constraint`, `add_columns` and `set_column_default`.
 
 ### `ddl_utils_lib.assert_allowed_keyword(i_value, i_allowed, i_context)`
 

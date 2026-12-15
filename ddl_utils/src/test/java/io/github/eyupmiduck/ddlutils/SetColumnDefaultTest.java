@@ -1,8 +1,11 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,6 +61,32 @@ class SetColumnDefaultTest extends SingleTableTest {
         assertSqlState("22023", () -> setColumnDefault("note", "'a', DROP COLUMN id"));
 
         assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "id"));
+    }
+
+    /**
+     * With {@code standard_conforming_strings = off}, a backslash escapes the
+     * closing quote of an ordinary string literal, so a delimiter that the
+     * scanner would otherwise treat as quoted is code. The malicious default is
+     * rejected and the victim table survives.
+     */
+    @Test
+    void rejectsInjectionWhenStandardConformingStringsIsOff() {
+        assumeStandardConformingStringsCanBeDisabled();
+        String victim = PUBLIC_SCHEMA + ".scs_victim";
+        dsl.execute("CREATE TABLE " + victim + " (id int)");
+        try {
+            assertSqlState("22023", () -> dsl.transaction(configuration -> {
+                DSLContext tx = DSL.using(configuration);
+                tx.execute("SET LOCAL standard_conforming_strings = off");
+                Routines.setColumnDefault(tx.configuration(), PUBLIC_SCHEMA, target(), "note",
+                        "'\\''; DROP TABLE " + victim + "; SELECT '\\''",
+                        DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+            }));
+
+            assertDoesNotThrow(() -> dsl.fetchOne("SELECT 1 FROM " + victim));
+        } finally {
+            dsl.execute("DROP TABLE IF EXISTS " + victim);
+        }
     }
 
     /**

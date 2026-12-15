@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.assert_no_top_level_comma(
 )
     RETURNS void
     LANGUAGE plpgsql
-    IMMUTABLE
+    STABLE
     SECURITY INVOKER
 AS
 $$
@@ -20,7 +20,8 @@ BEGIN
     -- action; reject it. has_top_level_comma ignores commas nested in
     -- parentheses, brackets and braces, inside string, E-string and
     -- dollar-quoted literals, inside quoted identifiers, and inside line or
-    -- (nested) block comments.
+    -- (nested) block comments. has_top_level_comma depends on
+    -- standard_conforming_strings, so this wrapper is STABLE too.
     IF ddl_utils_lib.has_top_level_comma(i_value) THEN
         RAISE EXCEPTION '%: a top-level comma is not allowed', i_context
             USING ERRCODE = '22023';
@@ -29,5 +30,5 @@ END;
 $$;
 
 COMMENT ON FUNCTION ddl_utils_lib.assert_no_top_level_comma IS
-    'Raises 22023 when a value contains a top-level comma. A NULL value returns '
-        'without error.';
+    'Raises 22023 when a value contains a top-level comma. String lexing depends '
+        'on standard_conforming_strings. A NULL value returns without error.';

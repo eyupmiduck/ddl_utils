@@ -1,6 +1,8 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -148,6 +150,23 @@ class HasUnquotedTokenTest extends PostgresTestBase {
     @Test
     void acceptsLineCommentAtEndOfValue() {
         assertFalse(hasUnquotedToken("ADD COLUMN x int -- trailing", new String[]{";"}, false));
+    }
+
+    /**
+     * With {@code standard_conforming_strings = off}, a backslash escapes the
+     * next character in an ordinary string literal, so the quote after it does
+     * not close the literal and the following separator is still in code state.
+     */
+    @Test
+    void honorsStandardConformingStringsOff() {
+        assumeStandardConformingStringsCanBeDisabled();
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL standard_conforming_strings = off");
+            Boolean result = Routines.hasUnquotedToken(tx.configuration(),
+                    "'\\''; DROP TABLE victim; SELECT '\\''", DDL_TOKENS, false);
+            assertTrue(result);
+        });
     }
 
     /**

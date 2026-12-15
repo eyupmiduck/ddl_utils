@@ -5,7 +5,7 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.has_unquoted_token(
 )
     RETURNS boolean
     LANGUAGE plpgsql
-    IMMUTABLE
+    STABLE
     SECURITY INVOKER
 AS
 $func$
@@ -32,9 +32,12 @@ DECLARE
     l_prev                      text;
     l_tag_char                  text;
     l_token                     text;
+    l_backslash_escapes         boolean;
 BEGIN
-    -- The scan reads no catalog state and is deterministic for a given value, so
-    -- IMMUTABLE is correct; the blank-token validation is deterministic too.
+    -- The scan reads no catalog state, but its lexing of ordinary string
+    -- literals depends on the session's standard_conforming_strings setting, so
+    -- it is STABLE rather than IMMUTABLE. The blank-token validation is
+    -- deterministic too.
     IF i_value IS NULL THEN
         RETURN false;
     END IF;
@@ -55,6 +58,8 @@ BEGIN
     -- bracket depth 0. A comment start is still skipped when it is not one of
     -- i_tokens, so `--` inside a fragment does not hide a later token.
     l_length := pg_catalog.length(i_value);
+    l_backslash_escapes :=
+        pg_catalog.current_setting('standard_conforming_strings') = 'off';
 
     WHILE l_pos <= l_length
         LOOP
@@ -157,8 +162,12 @@ BEGIN
                     l_pos := l_pos + 1;
                 END IF;
             ELSIF l_state = 'string' THEN
-                -- Standard string: '' is an escaped quote, backslash is literal.
-                IF l_char = '''' AND l_next = '''' THEN
+                -- Standard string: '' is an escaped quote. With
+                -- standard_conforming_strings off, a backslash escapes the next
+                -- character; with it on, a backslash is literal.
+                IF l_char = E'\\' AND l_backslash_escapes THEN
+                    l_pos := l_pos + 2;
+                ELSIF l_char = '''' AND l_next = '''' THEN
                     l_pos := l_pos + 2;
                 ELSIF l_char = '''' THEN
                     l_state := 'code';
@@ -168,7 +177,7 @@ BEGIN
                 END IF;
             ELSIF l_state = 'estring' THEN
                 -- E-string: backslash escapes the next character; '' also works.
-                IF l_char = '\' THEN
+                IF l_char = E'\\' THEN
                     l_pos := l_pos + 2;
                 ELSIF l_char = '''' AND l_next = '''' THEN
                     l_pos := l_pos + 2;
@@ -227,10 +236,12 @@ $func$;
 COMMENT ON FUNCTION ddl_utils_lib.has_unquoted_token IS
     'Returns whether a value contains one of the given tokens in code (outside '
         'strings, quoted identifiers, dollar-quoted literals and comments), '
-        'optionally only at bracket depth 0. Tokens are matched as literal '
-        'substrings; a token that is itself lexically significant (a quote, '
-        'bracket, dollar tag or e/E prefix) can never match. A NULL value returns '
-        'false. An all-whitespace token raises 22023; unbalanced brackets keep the '
-        'current depth and an unterminated construct swallows the rest of the '
-        'value, classifying malformed input conservatively because it is invalid '
-        'SQL and fails when executed.';
+        'optionally only at bracket depth 0. Ordinary string lexing depends on '
+        'standard_conforming_strings: when it is off, a backslash escapes the '
+        'next character. Tokens are matched as literal substrings; a token that '
+        'is itself lexically significant (a quote, bracket, dollar tag or e/E '
+        'prefix) can never match. A NULL value returns false. An all-whitespace '
+        'token raises 22023; unbalanced brackets keep the current depth and an '
+        'unterminated construct swallows the rest of the value, classifying '
+        'malformed input conservatively because it is invalid SQL and fails when '
+        'executed.';
