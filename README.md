@@ -176,6 +176,12 @@ The helpers cover:
   table name and move with the renamed table; in a rename-swap the override
   follows the retired name, so re-apply it to the live name after a swap.
 
+On PostgreSQL 18+, `NOT NULL` constraints are `pg_constraint` rows (contype
+`n`, auto-named `<table>_<column>_not_null`). The generic `drop_constraint` /
+`drop_constraint_if_exists` helpers reject them with `0A000` (use
+`drop_not_null`), and a constraint-name collision with that generated name is
+reported as a different-kind conflict (`42710`).
+
 `ALTER COLUMN TYPE`, `SET LOGGED`, `SET TABLESPACE` and the other rewriting
 operations are deliberately not offered. A function must make a single
 `ALTER TABLE` call because it cannot commit mid-call, so an operation that needs

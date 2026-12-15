@@ -733,9 +733,12 @@ RETURNS boolean
 ```
 
 `STABLE`, `SECURITY INVOKER`. True when a same-named constraint of a different
-`contype` exists on the relation. The committed procedures use it to name a
-duplicate-object conflict instead of surfacing a generic `ADD CONSTRAINT`
-failure.
+`contype` exists on the relation. On PostgreSQL 18+ this includes catalogued
+`NOT NULL` constraints (`contype = 'n'`, auto-named
+`<table>_<column>_not_null`), which therefore collide with a same-named CHECK
+or FOREIGN KEY request; on PostgreSQL 17 no `'n'` rows exist. The committed
+procedures use it to name a duplicate-object conflict instead of surfacing a
+generic `ADD CONSTRAINT` failure.
 
 ### `ddl_utils_lib.operation_lock_key(i_context, i_keys)`
 
@@ -1175,7 +1178,10 @@ primary key or unique constraint that a foreign key references fails with
 When the target is a foreign key, dropping it takes `ACCESS EXCLUSIVE` on the
 referenced table too; the lib helper pre-locks both tables atomically with the
 same settings, and `ddl_utils.drop_constraint` resolves each table's own
-settings and pre-locks both with them in OID order.
+settings and pre-locks both with them in OID order. On PostgreSQL 18+, a
+not-null constraint (`contype = 'n'`) is rejected with `0A000` pointing at
+`ddl_utils.drop_not_null`, so the generic helper cannot silently make the
+column nullable.
 
 ###
 
@@ -1196,7 +1202,8 @@ concurrent external drop is also a no-op. It keeps `RESTRICT` semantics: a
 dependent foreign key still fails with `2BP01`. When the existing constraint
 is a foreign key, it pre-locks the referenced table too (`ACCESS EXCLUSIVE`):
 the lib helper uses one settings set for both, and the `ddl_utils` wrapper
-resolves each table's own settings.
+resolves each table's own settings. On PostgreSQL 18+, a not-null constraint
+(`contype = 'n'`) is rejected with `0A000` instead of being dropped.
 
 ###
 

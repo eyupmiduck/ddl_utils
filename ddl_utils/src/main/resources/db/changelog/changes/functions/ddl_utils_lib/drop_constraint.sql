@@ -33,6 +33,20 @@ BEGIN
         l_relation := pg_catalog.to_regclass(
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name));
         IF l_relation IS NOT NULL THEN
+            -- PostgreSQL 18+ catalogues NOT NULL constraints as pg_constraint
+            -- rows (contype 'n'); the generic DROP CONSTRAINT would silently make
+            -- the column nullable. Point the caller at drop_not_null instead.
+            IF EXISTS (SELECT 1
+                       FROM pg_catalog.pg_constraint AS c
+                       WHERE c.conrelid = l_relation
+                         AND c.conname = i_constraint_name
+                         AND c.contype = 'n') THEN
+                RAISE EXCEPTION
+                    'ddl_utils_lib.drop_constraint: constraint % on %.% is a NOT NULL constraint; use ddl_utils.drop_not_null instead',
+                    i_constraint_name, i_schema_name, i_table_name
+                    USING ERRCODE = '0A000';
+            END IF;
+
             SELECT rn.nspname::text, rc.relname::text
             INTO l_referenced_schema, l_referenced_table
             FROM pg_catalog.pg_constraint AS c
@@ -82,4 +96,6 @@ COMMENT ON FUNCTION ddl_utils_lib.drop_constraint IS
         '(the default), so dropping a primary key or unique constraint that a '
         'foreign key references raises 2BP01; drop the dependent foreign keys '
         'first. There is no CASCADE option. Dropping a foreign key pre-locks '
-        'both tables in ACCESS EXCLUSIVE with the same settings.';
+        'both tables in ACCESS EXCLUSIVE with the same settings. On PostgreSQL '
+        '18+, a not-null constraint (contype n) is rejected with 0A000 and '
+        'callers are pointed to ddl_utils.drop_not_null.';

@@ -32,6 +32,38 @@ class ConstraintTest extends PostgresTestBase {
     }
 
     /**
+     * On PostgreSQL 18+ NOT NULL constraints are pg_constraint rows (contype
+     * 'n'). The generic drop helpers must not silently drop them and make the
+     * column nullable: both lib helpers and wrappers reject the name with
+     * 0A000 pointing at drop_not_null, leaving attnotnull true.
+     */
+    @Test
+    void rejectsNotNullConstraintOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD COLUMN note text NOT NULL");
+        String name = dsl.fetchOne("""
+                SELECT c.conname
+                FROM pg_constraint c
+                JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                WHERE c.conrelid = ?::regclass AND c.contype = 'n' AND a.attname = 'note'
+                """, PUBLIC_SCHEMA + "." + TARGET).get("conname", String.class);
+        assertNotNull(name, "PostgreSQL 18+ must catalogue the NOT NULL constraint");
+
+        assertSqlState("0A000", () -> dropConstraint(name));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+        assertSqlState("0A000", () -> Routines.dropConstraintIfExists(dsl.configuration(),
+                PUBLIC_SCHEMA, TARGET, name, DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+        assertSqlState("0A000", () -> io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines
+                .dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, name));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+    }
+
+    /**
      * Dropping a foreign key with the direct lib helper pre-locks the
      * referenced table in ACCESS EXCLUSIVE too, so its explicit lock budget
      * bounds contention there instead of waiting on the referencing table's

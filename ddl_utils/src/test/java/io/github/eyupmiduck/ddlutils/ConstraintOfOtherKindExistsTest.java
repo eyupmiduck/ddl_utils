@@ -38,6 +38,28 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
     }
 
     /**
+     * On PostgreSQL 18+, a catalogued NOT NULL constraint (contype 'n') is
+     * reported as another kind for CHECK and FOREIGN KEY requests.
+     */
+    @Test
+    void reportsCataloguedNotNullAsDifferentKindOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN mandatory text NOT NULL");
+        String name = dsl.fetchOne("""
+                SELECT c.conname
+                FROM pg_constraint c
+                WHERE c.conrelid = ?::regclass AND c.contype = 'n'
+                """, PUBLIC_SCHEMA + "." + TABLE).get("conname", String.class);
+        assertEquals(true, otherKind(name, "c"));
+        assertEquals(true, otherKind(name, "f"));
+        assertEquals(false, otherKind(name, "n"));
+    }
+
+    /**
      * A missing name is not an other-kind constraint.
      */
     @Test

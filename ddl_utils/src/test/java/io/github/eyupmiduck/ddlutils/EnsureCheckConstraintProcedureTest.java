@@ -45,6 +45,27 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
+     * On PostgreSQL 18+ a column's NOT NULL constraint is auto-named
+     * {@code <table>_<column>_not_null} in pg_constraint, so a request for a
+     * CHECK with that conventional name collides (42710); on PostgreSQL 17 the
+     * same call adds and validates the CHECK.
+     */
+    @Test
+    void handlesConstraintNameCollidingWithCataloguedNotNullOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target() + " ADD COLUMN c text NOT NULL");
+        String name = target() + "_c_not_null";
+
+        if (version != null && version >= 180000) {
+            assertSqlState("42710", () -> callEnsureCheckConstraint(name, "c IS NOT NULL"));
+        } else {
+            callEnsureCheckConstraint(name, "c IS NOT NULL");
+            assertValidated(PUBLIC_SCHEMA, target(), name);
+        }
+    }
+
+    /**
      * On PostgreSQL 18+, a same-named NOT ENFORCED CHECK is a different
      * definition: the procedure raises 42710 before taking any table lock
      * instead of trying to validate it on every re-run.

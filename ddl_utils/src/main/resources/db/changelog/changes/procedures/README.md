@@ -234,7 +234,11 @@ target and its expression is not re-checked. A `CHECK` expression cannot be
 compared exactly (`pg_get_constraintdef` returns a normalized, version-dependent
 form), so use a distinct name per expression. A same-named `NOT ENFORCED` CHECK
 (PostgreSQL 18+) has different semantics and raises `42710` before any table
-lock instead of failing at validation on every re-run.
+lock instead of failing at validation on every re-run. On PostgreSQL 18+ a
+column's `NOT NULL` constraint is also a `pg_constraint` row auto-named
+`<table>_<column>_not_null`; a CHECK request using that conventional name
+collides and raises `42710` (on PostgreSQL 17 the same call succeeds), so pick
+a name that does not match an existing column's generated not-null constraint.
 
 ###
 

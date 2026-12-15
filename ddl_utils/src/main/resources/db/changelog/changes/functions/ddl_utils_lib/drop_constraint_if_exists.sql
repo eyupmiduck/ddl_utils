@@ -36,6 +36,19 @@ BEGIN
         RETURN;
     END IF;
 
+    -- PostgreSQL 18+ catalogues NOT NULL constraints as pg_constraint rows
+    -- (contype 'n'); never silently drop one through the generic helper.
+    IF EXISTS (SELECT 1
+               FROM pg_catalog.pg_constraint AS c
+               WHERE c.conrelid = l_relation
+                 AND c.conname = i_constraint_name
+                 AND c.contype = 'n') THEN
+        RAISE EXCEPTION
+            'ddl_utils_lib.drop_constraint_if_exists: constraint % on %.% is a NOT NULL constraint; use ddl_utils.drop_not_null instead',
+            i_constraint_name, i_schema_name, i_table_name
+            USING ERRCODE = '0A000';
+    END IF;
+
     -- Dropping a foreign key also takes ACCESS EXCLUSIVE on the referenced
     -- table; pre-lock both atomically with the same settings for a direct lib
     -- call. The ddl_utils wrapper resolves each table's own settings first.
@@ -89,4 +102,6 @@ COMMENT ON FUNCTION ddl_utils_lib.drop_constraint_if_exists(
         'otherwise. It keeps RESTRICT semantics: a dependent foreign key still '
         'fails with 2BP01. The ALTER uses DROP CONSTRAINT IF EXISTS so a '
         'concurrent external drop is also a no-op. Dropping an existing foreign '
-        'key pre-locks both tables in ACCESS EXCLUSIVE with the same settings.';
+        'key pre-locks both tables in ACCESS EXCLUSIVE with the same settings. '
+        'On PostgreSQL 18+, a not-null constraint (contype n) is rejected with '
+        '0A000 and callers are pointed to ddl_utils.drop_not_null.';
