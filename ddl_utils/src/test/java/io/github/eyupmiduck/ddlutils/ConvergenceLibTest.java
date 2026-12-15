@@ -56,6 +56,63 @@ class ConvergenceLibTest extends PostgresTestBase {
     }
 
     /**
+     * The direct lib drop_column_if_exists no-op path succeeds while the table
+     * is locked instead of attempting ALTER TABLE.
+     */
+    @Test
+    void dropColumnIfExistsNoOpTakesNoLock() throws Exception {
+        assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
+                () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "absent",
+                        100, 10, 200));
+    }
+
+    /**
+     * The direct lib drop_constraint_if_exists no-op path succeeds while the
+     * table is locked instead of attempting ALTER TABLE.
+     */
+    @Test
+    void dropConstraintIfExistsNoOpTakesNoLock() throws Exception {
+        assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
+                () -> Routines.dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "absent_constraint", 100, 10, 200));
+    }
+
+    /**
+     * The direct lib add_primary_key_using_index_if_absent no-op path succeeds
+     * while the table is locked when the primary key already exists.
+     */
+    @Test
+    void addPrimaryKeyUsingIndexIfAbsentNoOpTakesNoLock() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_id_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (id)");
+        Routines.addPrimaryKeyUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                "target_pkey", "target_id_idx",
+                DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+
+        assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
+                () -> Routines.addPrimaryKeyUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "target_pkey", "target_id_idx", 100, 10, 200));
+        assertValidated(PUBLIC_SCHEMA, TARGET, "target_pkey");
+    }
+
+    /**
+     * The direct lib add_unique_constraint_using_index_if_absent no-op path
+     * succeeds while the table is locked when the unique constraint already
+     * exists.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentNoOpTakesNoLock() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                "note_uq", "target_note_idx",
+                DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+
+        assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
+                () -> Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "note_uq", "target_note_idx", 100, 10, 200));
+        assertValidated(PUBLIC_SCHEMA, TARGET, "note_uq");
+    }
+
+    /**
      * The lib function drops a constraint and is a no-op on a second call.
      */
     @Test

@@ -101,6 +101,108 @@ class ConvergenceTest extends PostgresTestBase {
     }
 
     /**
+     * drop_column_if_exists is a true no-op for an absent column: it succeeds
+     * without taking a table lock, even while another session holds ACCESS
+     * SHARE and a short lock budget would make an ALTER fail with 55P03.
+     */
+    @Test
+    void dropColumnIfExistsNoOpTakesNoLock() throws Exception {
+        assertNoOpWhileTableLocked(
+                () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "absent"));
+        assertFalseColumn("absent");
+    }
+
+    /**
+     * drop_constraint_if_exists is a true no-op for an absent constraint: it
+     * succeeds while the table is locked instead of attempting ALTER TABLE.
+     */
+    @Test
+    void dropConstraintIfExistsNoOpTakesNoLock() throws Exception {
+        assertNoOpWhileTableLocked(
+                () -> Routines.dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "absent_constraint"));
+    }
+
+    /**
+     * add_primary_key_using_index_if_absent is a true no-op when the matching
+     * primary key already exists: it succeeds while the table is locked.
+     */
+    @Test
+    void addPrimaryKeyUsingIndexIfAbsentNoOpTakesNoLock() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_id_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (id)");
+        Routines.addPrimaryKeyUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                "target_pkey", "target_id_idx");
+
+        assertNoOpWhileTableLocked(
+                () -> Routines.addPrimaryKeyUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "target_pkey", "target_id_idx"));
+        assertValidated(PUBLIC_SCHEMA, TARGET, "target_pkey");
+    }
+
+    /**
+     * add_unique_constraint_using_index_if_absent is a true no-op when the
+     * matching unique constraint already exists: it succeeds while the table is
+     * locked.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentNoOpTakesNoLock() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                "note_uq", "target_note_idx");
+
+        assertNoOpWhileTableLocked(
+                () -> Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "note_uq", "target_note_idx"));
+        assertValidated(PUBLIC_SCHEMA, TARGET, "note_uq");
+    }
+
+    /**
+     * drop_constraint_if_exists resolves the table-level lock settings: the
+     * distinct table budget is honoured under contention and the failed drop
+     * leaves the constraint in place.
+     */
+    @Test
+    void dropConstraintIfExistsUsesTableLockSettings() throws Exception {
+        Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "note_present",
+                "note IS NOT NULL");
+
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "note_present"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "note_present"));
+    }
+
+    /**
+     * add_primary_key_using_index_if_absent resolves the table-level lock
+     * settings: the distinct table budget is honoured under contention and no
+     * primary key is attached on failure.
+     */
+    @Test
+    void addPrimaryKeyUsingIndexIfAbsentUsesTableLockSettings() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_id_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (id)");
+
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.addPrimaryKeyUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "target_pkey", "target_id_idx"));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "target_pkey"));
+    }
+
+    /**
+     * add_unique_constraint_using_index_if_absent resolves the table-level lock
+     * settings: the distinct table budget is honoured under contention and no
+     * unique constraint is attached on failure.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentUsesTableLockSettings() throws Exception {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.addUniqueConstraintUsingIndexIfAbsent(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "note_uq", "target_note_idx"));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "note_uq"));
+    }
+
+    /**
      * A missing constraint is a no-op, and an existing constraint is dropped;
      * a second call is also a no-op.
      */
@@ -256,6 +358,16 @@ class ConvergenceTest extends PostgresTestBase {
                     PUBLIC_SCHEMA, TARGET, "note_uq", "target_note_idx");
         }
         return null;
+    }
+
+    private void assertNoOpWhileTableLocked(org.junit.jupiter.api.function.Executable call) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try {
+            assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET, call);
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+        }
     }
 
     private void assertFalseColumn(String column) {

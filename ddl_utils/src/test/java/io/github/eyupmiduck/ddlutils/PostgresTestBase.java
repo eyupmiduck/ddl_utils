@@ -267,6 +267,28 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Runs a convergence no-op call while another session holds ACCESS SHARE on
+     * the table, asserting the call succeeds without taking ACCESS EXCLUSIVE.
+     * The caller configures a short lock budget so a call that wrongly attempts
+     * the ALTER fails with 55P03 instead of hanging.
+     *
+     * @param schema the table schema
+     * @param table  the table name
+     * @param call   the no-op call expected to succeed without a table lock
+     * @throws Exception if the competing connection cannot be opened
+     */
+    protected void assertSucceedsWhileTableLocked(String schema, String table, Executable call)
+            throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdTableLock(other, schema + "." + table, "ACCESS SHARE");
+            awaitTableLockHeld(schema + "." + table, "AccessShareLock", holderPid);
+
+            assertDoesNotThrow(call::execute,
+                    "a convergence no-op must succeed while the table is locked");
+        }
+    }
+
+    /**
      * Asserts that a gated {@code ensure_*} step gave up with 55P03 within the
      * distinct retry budget, naming the table in the message and taking at
      * least the configured budget.
