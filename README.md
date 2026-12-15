@@ -226,7 +226,7 @@ the Liquibase CLI at `db.changelog-master.xml`.
 
 ### Prerequisites
 
-- PostgreSQL 16, 17, 18 or 19 (CI builds and tests all four, and 17 is the
+- PostgreSQL 17, 18 or 19 (CI builds and tests all three, and 17 is the
   default).
 - Liquibase 5.0.x on your `PATH` (it needs Java 17+). Liquibase 5 ships without
   database drivers, so add the PostgreSQL driver once:
@@ -457,7 +457,7 @@ against:
 
 | Component  | Versions                                                                                                         |
 |------------|------------------------------------------------------------------------------------------------------------------|
-| PostgreSQL | 16, 17, 18, 19 (CI runs the suite against `postgres:16-alpine` … `postgres:19-alpine`; releases are built on 17) |
+| PostgreSQL | 17, 18, 19 (CI runs the suite against `postgres:17-alpine` … `postgres:19-alpine`; releases are built on 17) |
 | Liquibase  | 5.0.x (built against 5.0.4)                                                                                      |
 | Java       | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java)                      |
 
@@ -587,18 +587,18 @@ custom image tag:
 
 ```sh
 # Build the custom image for that version, then run the build/tests
-scripts/build-postgres-image.sh postgres:16-alpine
-./mvnw verify -Dpostgres.version=16-alpine
+scripts/build-postgres-image.sh postgres:18-alpine
+./mvnw verify -Dpostgres.version=18-alpine
 
 # Local dev database: build the image for that version, then start the stack
-POSTGRES_IMAGE=ddl-utils-postgres:16-alpine scripts/start-local-db.sh
+POSTGRES_IMAGE=ddl-utils-postgres:18-alpine scripts/start-local-db.sh
 ```
 
 The `postgres.image` property is derived as
 `ddl-utils-postgres:${postgres.version}` and must be the custom image; the build
 rejects a stock `postgres` image at `validate` (it lacks the application roles
 and `plpgsql_check`). CI builds the custom image and runs the full build against
-PostgreSQL 16, 17, 18 and 19 (see `.github/workflows/maven.yml`).
+PostgreSQL 17, 18 and 19 (see `.github/workflows/maven.yml`).
 
 ## Changelog validation dependency
 
