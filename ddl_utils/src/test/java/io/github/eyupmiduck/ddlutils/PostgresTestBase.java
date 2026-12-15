@@ -267,6 +267,52 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Asserts that a gated {@code ensure_*} step gave up with 55P03 within the
+     * distinct retry budget, naming the table in the message and taking at
+     * least the configured budget.
+     *
+     * @param tableName the table name expected in the error message
+     * @param failure   the step failure, possibly {@code null}
+     * @param elapsed   the measured elapsed time in ms
+     */
+    protected void assertStepGivesUpWithDistinctBudget(String tableName, Throwable failure, long elapsed) {
+        assertNotNull(failure, "the held-lock step should have failed");
+        assertEquals("55P03", sqlState(failure), () -> "expected lock_not_available: " + failure);
+        assertTrue(elapsed >= DISTINCT_STATEMENT_DURATION,
+                () -> "the step gave up before the distinct retry budget elapsed: " + elapsed + " ms");
+        assertTrue(elapsed < DISTINCT_GIVE_UP_MILLIS,
+                () -> "the step did not give up within the distinct budget bound: " + elapsed + " ms");
+        String message = failure.getMessage();
+        assertNotNull(message);
+        assertTrue(message.contains("retry budget " + DISTINCT_STATEMENT_DURATION + " ms"),
+                () -> "the error should report the distinct retry budget: " + message);
+        assertTrue(message.contains(tableName),
+                () -> "the error should name the table " + tableName + ": " + message);
+    }
+
+    /**
+     * Asserts that the backend holds no relation lock on any of the given
+     * tables.
+     *
+     * @param pid      the backend PID
+     * @param tables   the schema-qualified table names
+     */
+    protected void assertNoRelationLocks(int pid, String... tables) {
+        for (String table : tables) {
+            long oid = relationOid(table);
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_locks
+                        WHERE pid = ? AND locktype = 'relation' AND relation = ?
+                    )
+                    """, pid, oid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    () -> "the failed attempt left a relation lock on " + table + " for pid " + pid);
+        }
+    }
+
+    /**
      * Runs each call while the table is locked and asserts the call uses the
      * database-level lock settings. The database defaults are temporarily set to
      * the distinct settings values and restored afterwards.

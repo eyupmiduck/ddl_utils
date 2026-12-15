@@ -467,6 +467,114 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
+     * Step 1 (add the NOT VALID proof) gives up with the table's distinct
+     * retry budget while another session holds ACCESS SHARE, leaves no proof
+     * or lock behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(1, "ACCESS SHARE", "AccessShareLock");
+
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 2 (validate the proof) gives up under SHARE UPDATE EXCLUSIVE
+     * contention, keeps the committed NOT VALID proof, leaves no lock, and
+     * converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(2, "SHARE UPDATE EXCLUSIVE", "ShareUpdateExclusiveLock");
+
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertNotValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 3 (SET NOT NULL) gives up under ACCESS SHARE contention, leaves the
+     * column nullable with the validated proof intact, and converges on a
+     * re-run.
+     */
+    @Test
+    void step3SetNotNullGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(3, "ACCESS SHARE", "AccessShareLock");
+
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 4 (drop the proof) gives up under ACCESS SHARE contention, leaves
+     * the column NOT NULL with the proof still present, and a re-run removes
+     * it.
+     */
+    @Test
+    void step4CleanupGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(4, "ACCESS SHARE", "AccessShareLock");
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    private void runStepWithContention(int step, String lockMode, String pgLockMode) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note"),
+                this::callEnsureNotNull)) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), lockMode);
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), pgLockMode, holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(target(), failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(), PUBLIC_SCHEMA + "." + target());
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+    }
+
+    /**
      * Calling the procedure inside an explicit transaction block fails with
      * 2D000 before taking any relation lock on the target.
      */

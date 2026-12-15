@@ -203,6 +203,70 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
+     * Step 1 (add the NOT VALID foreign key) gives up with the distinct retry
+     * budget while the referenced table is locked with ACCESS EXCLUSIVE, leaves
+     * no constraint or relation lock behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(1);
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a call that gave up must not have created the foreign key");
+
+        callEnsureForeignKey("fk_parent");
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    /**
+     * Step 2 (validate the foreign key) gives up with the distinct retry budget
+     * while the referenced table is locked with ACCESS EXCLUSIVE, leaves the
+     * key NOT VALID with no relation lock left, and converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(2);
+
+        assertNotValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+
+        callEnsureForeignKey("fk_parent");
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    private void runStepWithContention(int step) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureForeignKeyLockKey(PUBLIC_SCHEMA, TARGET, PUBLIC_SCHEMA, REFERENCED),
+                connection -> callEnsureForeignKey(connection, "fk_parent", "parent_id"))) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + REFERENCED,
+                        "ACCESS EXCLUSIVE");
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + REFERENCED,
+                        "AccessExclusiveLock", holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(TARGET, failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(),
+                        PUBLIC_SCHEMA + "." + TARGET,
+                        PUBLIC_SCHEMA + "." + REFERENCED);
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+    }
+
+    /**
      * Calling the procedure inside an explicit transaction block fails with
      * 2D000 before taking any relation lock on the source or referenced table.
      */

@@ -111,6 +111,63 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
+     * Step 1 (add the NOT VALID CHECK) gives up with the table's distinct
+     * retry budget under ACCESS SHARE contention, leaves no constraint or lock
+     * behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(1, "ACCESS SHARE", "AccessShareLock");
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, target(), "positive"),
+                "a call that gave up must not have created the constraint");
+
+        callEnsureCheckConstraint("positive", "value > 0");
+        assertValidated(PUBLIC_SCHEMA, target(), "positive");
+    }
+
+    /**
+     * Step 2 (validate the CHECK) gives up under SHARE UPDATE EXCLUSIVE
+     * contention, keeps the committed NOT VALID constraint, leaves no lock,
+     * and converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(2, "SHARE UPDATE EXCLUSIVE", "ShareUpdateExclusiveLock");
+
+        assertNotValidated(PUBLIC_SCHEMA, target(), "positive");
+
+        callEnsureCheckConstraint("positive", "value > 0");
+        assertValidated(PUBLIC_SCHEMA, target(), "positive");
+    }
+
+    private void runStepWithContention(int step, String lockMode, String pgLockMode) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureCheckConstraintLockKey(PUBLIC_SCHEMA, target()),
+                connection -> callEnsureCheckConstraint(connection, "positive", "value > 0"))) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), lockMode);
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), pgLockMode, holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(target(), failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(), PUBLIC_SCHEMA + "." + target());
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+    }
+
+    /**
      * Calling the procedure inside an explicit transaction block fails with
      * 2D000 before taking any relation lock on the target.
      */
