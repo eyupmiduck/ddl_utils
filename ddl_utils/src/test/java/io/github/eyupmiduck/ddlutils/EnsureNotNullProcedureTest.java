@@ -306,6 +306,60 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
+     * On PostgreSQL 18+, a NOT NULL constraint added NOT VALID sets attnotnull
+     * but leaves existing NULLs unchecked. ensure_not_null must not treat that
+     * as done: it validates the proof and fails on the NULLs with 23514, then
+     * succeeds after the data is fixed and leaves the NOT NULL constraint
+     * validated so add_primary_key_using_index works.
+     */
+    @Test
+    void validatesInvalidNotNullConstraintOnPg18() {
+        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (serverVersion == null || serverVersion < 180000) {
+            return;
+        }
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT target_note_nn NOT NULL note NOT VALID");
+
+        assertSqlState("23514", this::callEnsureNotNull);
+        assertNotValidated(PUBLIC_SCHEMA, target(), "target_note_nn");
+
+        dsl.execute("UPDATE " + PUBLIC_SCHEMA + "." + target() + " SET note = 'fixed' WHERE note IS NULL");
+        callEnsureNotNull();
+
+        assertValidated(PUBLIC_SCHEMA, target(), "target_note_nn");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + target() + " (note)");
+        Routines.addPrimaryKeyUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, target(),
+                "target_note_pk", "target_note_idx");
+        assertEquals("p", constraintType(PUBLIC_SCHEMA, "target_note_pk"));
+    }
+
+    /**
+     * On PostgreSQL 18+, calling ensure_not_null on a clean column that already
+     * has an unvalidated NOT NULL constraint leaves that constraint validated
+     * and removes the temporary proof.
+     */
+    @Test
+    void validatesInitiallyInvalidNotNullConstraintOnPg18() {
+        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (serverVersion == null || serverVersion < 180000) {
+            return;
+        }
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'x')");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT target_note_nn2 NOT NULL note NOT VALID");
+
+        callEnsureNotNull();
+
+        assertValidated(PUBLIC_SCHEMA, target(), "target_note_nn2");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
      * A partitioned parent is accepted and PostgreSQL recurses each step: the
      * parent and every partition end NOT NULL, no temporary proof is left on
      * either, and a second call is a no-op.

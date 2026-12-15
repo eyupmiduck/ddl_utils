@@ -633,9 +633,14 @@ i_context     ddl_utils.non_null_text
 RETURNS boolean
 ```
 
-`STABLE`, `SECURITY INVOKER`. Returns `pg_attribute.attnotnull` for a live
-column and raises `42703` when it does not exist, so a renamed or dropped column
-can never read as `NULL`. Used at every `ensure_not_null` step.
+`STABLE`, `SECURITY INVOKER`. Returns whether a live column is already
+`NOT NULL`: `attnotnull` is true **and** no unvalidated catalogued `NOT NULL`
+constraint (`contype = 'n'`, PostgreSQL 18+) covers the column. On PostgreSQL
+18+, `ADD CONSTRAINT ... NOT NULL col NOT VALID` sets `attnotnull` without
+checking existing rows; this predicate makes `ensure_not_null` validate it
+instead of returning success with NULLs present. Raises `42703` when the column
+does not exist, so a renamed or dropped column can never read as `NULL`. Used
+at every `ensure_not_null` step.
 
 ### `ddl_utils_lib.column_exists(i_relation, i_column_name)`
 

@@ -180,7 +180,10 @@ name-addressed, so a relation dropped or renamed in the gap fails closed with
 constraint. A call interrupted after any step is completed by re-running it. A
 call on an already-`NOT NULL` column performs no `ALTER TABLE` at all, so a
 re-applied migration does not re-take an `ACCESS EXCLUSIVE` lock or re-scan the
-table.
+table. On PostgreSQL 18+, a catalogued `NOT NULL` constraint that is still `NOT
+VALID` does not count as already done: the procedure runs the proof path and
+validates both constraints, so existing NULLs fail with `23514` and a clean
+column ends with `convalidated = true`.
 
 A partitioned parent (`relkind` `p`) is accepted, but `ADD CONSTRAINT`,
 `VALIDATE CONSTRAINT`, `SET NOT NULL` and `DROP CONSTRAINT` recurse to every
