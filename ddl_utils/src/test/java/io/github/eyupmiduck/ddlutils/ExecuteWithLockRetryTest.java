@@ -218,6 +218,205 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
         assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "blocked"));
     }
 
+    /**
+     * Cancelling the backend while it is sleeping between attempts stops the
+     * loop promptly with query_canceled (57014), leaves the table unchanged and
+     * restores the session's lock_timeout and application_name.
+     */
+    @Test
+    void cancelDuringSleepStopsPromptlyAndRestoresSettings() throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdAccessShareLock(other, TABLE);
+            awaitAccessShareLockHeld(TABLE, holderPid);
+
+            try (Connection worker = openTestConnection()) {
+                executeStatement(worker, "SET application_name = 'caller-app'");
+                executeStatement(worker, "SET lock_timeout = '7s'");
+                int workerPid = backendPid(worker);
+
+                ExecutorService pool = Executors.newSingleThreadExecutor();
+                try {
+                    Future<Throwable> future = pool.submit(() -> {
+                        try {
+                            Routines.executeWithLockRetry(
+                                    DSL.using(worker, SQLDialect.POSTGRES).configuration(),
+                                    "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE
+                                            + " ADD COLUMN canceled int",
+                                    "cancel-sleep", 50, 2000, 30000);
+                            return null;
+                        } catch (Throwable failure) {
+                            return failure;
+                        }
+                    });
+
+                    awaitSleeping(workerPid);
+                    long cancelStarted = System.nanoTime();
+                    assertTrue(cancelBackend(workerPid), "pg_cancel_backend should signal the worker");
+                    Throwable failure = future.get(5, TimeUnit.SECONDS);
+                    long cancelElapsed = (System.nanoTime() - cancelStarted) / 1_000_000;
+
+                    assertNotNull(failure, "the cancelled call must fail");
+                    assertEquals("57014", sqlState(failure),
+                            () -> "cancelling the sleeping loop must surface query_canceled: " + failure);
+                    assertTrue(cancelElapsed < 1500,
+                            () -> "cancellation should stop the sleep promptly; took " + cancelElapsed + " ms");
+                    assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "canceled"));
+                    assertEquals("7s", currentSetting(worker, "lock_timeout"));
+                    assertEquals("caller-app", currentSetting(worker, "application_name"));
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+        }
+    }
+
+    /**
+     * A statement_timeout that fires during the retry sleep stops the loop with
+     * 57014 instead of letting the sleep finish or retrying, and restores the
+     * session's transaction-local GUCs.
+     */
+    @Test
+    void statementTimeoutDuringSleepStopsTheLoop() throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdAccessShareLock(other, TABLE);
+            awaitAccessShareLockHeld(TABLE, holderPid);
+
+            try (Connection worker = openTestConnection()) {
+                executeStatement(worker, "SET application_name = 'caller-app'");
+                executeStatement(worker, "SET lock_timeout = '7s'");
+                executeStatement(worker, "SET statement_timeout = '300ms'");
+
+                long started = System.nanoTime();
+                DataAccessException failure = assertThrows(DataAccessException.class,
+                        () -> Routines.executeWithLockRetry(
+                                DSL.using(worker, SQLDialect.POSTGRES).configuration(),
+                                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN timeouted int",
+                                "statement-timeout", 50, 2000, 30000));
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertEquals("57014", failure.sqlState());
+                assertTrue(elapsed < 1500,
+                        () -> "statement_timeout should cancel the sleep promptly; took " + elapsed + " ms");
+                assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "timeouted"));
+                assertEquals("7s", currentSetting(worker, "lock_timeout"));
+                assertEquals("caller-app", currentSetting(worker, "application_name"));
+            }
+        }
+    }
+
+    /**
+     * A deadlock_detected error raised while executing the statement propagates
+     * without being retried: the call fails with 40P01 well before the long
+     * retry budget and leaves the table unchanged.
+     */
+    @Test
+    void deadlockErrorPropagatesWithoutRetry() throws Exception {
+        installFaultTrigger("40P01", "injected deadlock victim");
+        try {
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.executeWithLockRetry(
+                            dsl.configuration(),
+                            "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN deadlocked int",
+                            "deadlock-injection", 100, 10, 5000));
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("40P01", failure.sqlState());
+            assertTrue(failure.getMessage().contains("injected deadlock victim"),
+                    () -> "the original error must propagate: " + failure.getMessage());
+            assertFalse(failure.getMessage().contains("attempt(s)"),
+                    () -> "a deadlock must not be converted into a retry-budget error: " + failure.getMessage());
+            assertTrue(elapsed < 2000,
+                    () -> "a deadlock must propagate immediately, not retry; took " + elapsed + " ms");
+            assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "deadlocked"));
+        } finally {
+            dropFaultTrigger();
+        }
+
+        Routines.executeWithLockRetry(dsl.configuration(),
+                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN deadlocked int",
+                "deadlock-injection", 100, 10, 5000);
+        assertTrue(hasColumn(PUBLIC_SCHEMA, TABLE, "deadlocked"),
+                "after removing the injecting event trigger the call must re-run cleanly");
+    }
+
+    /**
+     * A raising event trigger fails the DDL with its own error code and is not
+     * retried; after removing the trigger the same call succeeds.
+     */
+    @Test
+    void raisingEventTriggerPropagatesAndReRunSucceeds() throws Exception {
+        installFaultTrigger("P0001", "injected event trigger failure");
+        try {
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.executeWithLockRetry(
+                            dsl.configuration(),
+                            "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN trigger_blocked int",
+                            "event-trigger", 100, 10, 5000));
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("P0001", failure.sqlState());
+            assertTrue(failure.getMessage().contains("injected event trigger failure"),
+                    () -> "the event trigger error must propagate: " + failure.getMessage());
+            assertFalse(failure.getMessage().contains("attempt(s)"),
+                    () -> "an event trigger error must not be retried: " + failure.getMessage());
+            assertTrue(elapsed < 2000,
+                    () -> "an event trigger error must fail immediately; took " + elapsed + " ms");
+            assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "trigger_blocked"));
+        } finally {
+            dropFaultTrigger();
+        }
+
+        Routines.executeWithLockRetry(dsl.configuration(),
+                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN trigger_blocked int",
+                "event-trigger", 100, 10, 5000);
+        assertTrue(hasColumn(PUBLIC_SCHEMA, TABLE, "trigger_blocked"),
+                "after removing the event trigger the call must re-run cleanly");
+    }
+
+    private void installFaultTrigger(String sqlState, String message) throws Exception {
+        dsl.execute("DROP FUNCTION IF EXISTS public.ddl_utils_test_fault()");
+        dsl.execute("CREATE FUNCTION public.ddl_utils_test_fault() RETURNS event_trigger "
+                + "LANGUAGE plpgsql AS $$ BEGIN "
+                + "IF tg_tag = 'ALTER TABLE' THEN "
+                + "RAISE EXCEPTION '" + message.replace("'", "''") + "' USING ERRCODE = '" + sqlState + "'; "
+                + "END IF; END $$");
+        executeAsSuperuser("DROP EVENT TRIGGER IF EXISTS ddl_utils_test_fault");
+        executeAsSuperuser("CREATE EVENT TRIGGER ddl_utils_test_fault "
+                + "ON ddl_command_start EXECUTE FUNCTION public.ddl_utils_test_fault()");
+    }
+
+    private void dropFaultTrigger() throws Exception {
+        try {
+            executeAsSuperuser("DROP EVENT TRIGGER IF EXISTS ddl_utils_test_fault");
+        } finally {
+            dsl.execute("DROP FUNCTION IF EXISTS public.ddl_utils_test_fault()");
+        }
+    }
+
+    private void awaitSleeping(int workerPid) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            var row = dsl.fetchOne(
+                    "SELECT wait_event FROM pg_catalog.pg_stat_activity WHERE pid = ?", workerPid);
+            String waitEvent = row == null ? null : row.get("wait_event", String.class);
+            if ("PgSleep".equals(waitEvent)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        fail("the worker did not enter pg_sleep");
+    }
+
+    private static String currentSetting(Connection connection, String setting) throws Exception {
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT current_setting('" + setting + "')")) {
+            result.next();
+            return result.getString(1);
+        }
+    }
+
     private static String currentApplicationName(DSLContext context) {
         return context.fetchOne("SELECT current_setting('application_name')")
                 .get(0, String.class);

@@ -273,6 +273,39 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
+     * Terminating the backend after step 1 committed leaves the partial proof
+     * in place; a re-run completes validation, SET NOT NULL and cleanup.
+     */
+    @Test
+    void recoversAfterBackendTerminationBetweenSteps() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            gate.pauseAfterStep(1);
+            assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                    "the first step should have committed the temporary proof");
+
+            executeAsSuperuser("SELECT pg_terminate_backend(" + gate.workerPid() + ")");
+            Throwable failure = gate.resume();
+            assertNotNull(failure, "the terminated worker should fail");
+        }
+
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                "the committed proof must survive the terminated session");
+        assertNotValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
      * A partitioned parent is accepted and PostgreSQL recurses each step: the
      * parent and every partition end NOT NULL, no temporary proof is left on
      * either, and a second call is a no-op.
