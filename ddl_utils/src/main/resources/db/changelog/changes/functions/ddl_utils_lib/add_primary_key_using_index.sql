@@ -25,6 +25,23 @@ BEGIN
             i_index_name => i_index_name,
             i_context => 'ddl_utils_lib.add_primary_key_using_index');
 
+    -- PostgreSQL rejects a primary key on a NULLS NOT DISTINCT index (with a
+    -- generic 42P16 after the lock wait). Pre-check so the caller gets the same
+    -- controlled 42809 class as the other index preconditions. A NULLS NOT
+    -- DISTINCT index is still valid for a UNIQUE constraint attachment.
+    IF EXISTS (SELECT 1
+               FROM pg_catalog.pg_class AS i
+                        JOIN pg_catalog.pg_namespace AS n ON n.oid = i.relnamespace
+                        JOIN pg_catalog.pg_index AS ix ON ix.indexrelid = i.oid
+               WHERE n.nspname = i_schema_name
+                 AND i.relname = i_index_name
+                 AND ix.indnullsnotdistinct) THEN
+        RAISE EXCEPTION
+            'ddl_utils_lib.add_primary_key_using_index: index %.% is NULLS NOT DISTINCT and cannot back a primary key',
+            i_schema_name, i_index_name
+            USING ERRCODE = '42809';
+    END IF;
+
     -- Attaching is metadata-only only when the index is valid, unique,
     -- non-partial and non-expression, and every key column is already NOT NULL.
     -- On PostgreSQL 18+ a catalogued NOT NULL constraint can be NOT VALID while
@@ -74,5 +91,5 @@ END;
 $$;
 
 COMMENT ON FUNCTION ddl_utils_lib.add_primary_key_using_index IS
-    'Attaches a pre-built unique index as the primary key. The index and NOT NULL '
-        'preconditions are validated before the ALTER.';
+    'Attaches a pre-built unique index as the primary key. The index, NULLS NOT '
+        'DISTINCT and NOT NULL preconditions are validated before the ALTER.';

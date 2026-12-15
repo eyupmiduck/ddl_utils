@@ -1247,7 +1247,9 @@ RETURNS void
 `SECURITY INVOKER`. Attaches a pre-built unique index as the primary key. Build
 the index with `CREATE UNIQUE INDEX CONCURRENTLY` first; the attach is
 metadata-only when the index is valid and the columns are already `NOT NULL`.
-Validates the index via `validate_unique_index_for_attach`, and every key column
+Validates the index via `validate_unique_index_for_attach`, rejects a `NULLS
+NOT DISTINCT` index with `42809` before the ALTER (PostgreSQL itself would
+raise `42P16` after the lock wait), and checks that every key column
 must already be `NOT NULL` and its (PostgreSQL 18+) NOT NULL constraint
 validated; otherwise raises `42P01`/`42704`/`0A000`/`42809`/`55000` before the
 ALTER. `i_index_name` must be an unquoted, unqualified identifier, and both
