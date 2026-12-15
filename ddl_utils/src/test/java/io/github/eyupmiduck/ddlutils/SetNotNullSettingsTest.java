@@ -15,10 +15,16 @@ class SetNotNullSettingsTest extends SingleTableTest {
     }
 
     /**
-     * Sets NOT NULL using the database defaults.
+     * Sets NOT NULL using the database-level settings: a distinctive database
+     * budget is honoured under contention, and NOT NULL is set once the lock is
+     * released.
      */
     @Test
-    void setNotNullUsesDatabaseDefaults() {
+    void setNotNullUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.setNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note"));
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+
         Routines.setNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note");
 
         assertNotNullable(PUBLIC_SCHEMA, target(), "note");

@@ -32,8 +32,11 @@ class AddDropIdentitySettingsTest extends SingleTableTest {
     void usesDatabaseDefaults() throws Exception {
         Record previous = getDatabaseLockSettings();
         try {
-            setDatabaseLockSettings(50, 10, 300);
-            assertGivesUpWhileTableLocked(target(), 2000,
+            setDatabaseLockSettings(DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                    DISTINCT_STATEMENT_DURATION);
+            assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + target(), "ACCESS SHARE",
+                    DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                    DISTINCT_GIVE_UP_MILLIS,
                     () -> Routines.addIdentity(dsl.configuration(), PUBLIC_SCHEMA, target(), "id",
                             IDENTITY_ALWAYS));
             assertEquals("", columnIdentity(PUBLIC_SCHEMA, target(), "id"),
@@ -42,7 +45,9 @@ class AddDropIdentitySettingsTest extends SingleTableTest {
             Routines.addIdentity(dsl.configuration(), PUBLIC_SCHEMA, target(), "id", IDENTITY_ALWAYS);
             assertEquals("a", columnIdentity(PUBLIC_SCHEMA, target(), "id"));
 
-            assertGivesUpWhileTableLocked(target(), 2000,
+            assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + target(), "ACCESS SHARE",
+                    DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                    DISTINCT_GIVE_UP_MILLIS,
                     () -> Routines.dropIdentity(dsl.configuration(), PUBLIC_SCHEMA, target(), "id",
                             DROP_IDENTITY_IF_EXISTS));
             assertEquals("a", columnIdentity(PUBLIC_SCHEMA, target(), "id"),

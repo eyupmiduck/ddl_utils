@@ -92,9 +92,8 @@ class ConvergenceTest extends PostgresTestBase {
      */
     @Test
     void dropColumnIfExistsUsesTableLockSettings() throws Exception {
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 100, 100, 300);
         try {
-            assertGivesUpWhileTableLocked(TARGET, 2000,
+            assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
                     () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "note"));
         } finally {
             clearTableLockSettings(PUBLIC_SCHEMA, TARGET);

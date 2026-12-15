@@ -6,14 +6,18 @@ import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.function.Executable;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.DatabaseLockSettings.DATABASE_LOCK_SETTINGS;
 import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.GetDatabaseLockSettings.GET_DATABASE_LOCK_SETTINGS;
@@ -53,6 +57,17 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * helpers.
      */
     protected static final int STATEMENT_DURATION = 5000;
+
+    /**
+     * Distinct lock timings for settings-wiring contention tests. The three
+     * values are deliberately unequal (and different from the database
+     * defaults), so swapping two settings or wiring one into the wrong
+     * parameter changes the observed retry behaviour.
+     */
+    protected static final int DISTINCT_DDL_LOCK_TIMEOUT = 150;
+    protected static final int DISTINCT_SLEEP_TIME = 40;
+    protected static final int DISTINCT_STATEMENT_DURATION = 700;
+    protected static final long DISTINCT_GIVE_UP_MILLIS = 2500;
 
     /**
      * The application schemas managed by this changelog, shared by the tests that
@@ -140,6 +155,147 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         assertEquals(ddlLockTimeout, row.get("ddl_lock_timeout", Integer.class));
         assertEquals(sleepTime, row.get("sleep_time", Integer.class));
         assertEquals(statementDuration, row.get("statement_duration", Integer.class));
+    }
+
+    /**
+     * Returns the {@code pg_locks.mode} spelling of a lock mode written the way
+     * {@code LOCK TABLE} expects it, for example {@code ACCESS SHARE} to
+     * {@code AccessShareLock}.
+     *
+     * @param mode the SQL lock mode
+     * @return the pg_locks mode
+     */
+    private static String lockModeName(String mode) {
+        StringBuilder name = new StringBuilder();
+        for (String word : mode.trim().split("\\s+")) {
+            name.append(Character.toUpperCase(word.charAt(0)))
+                    .append(word.substring(1).toLowerCase());
+        }
+        return name.append("Lock").toString();
+    }
+
+    /**
+     * Runs {@code call} while another session holds {@code mode} on {@code table}
+     * and asserts it gives up with 55P03 in the lock-settings budget reported in
+     * the message. The helper checks the budget's lower bound, the retry budget
+     * text, and that the parsed attempt count is consistent with the distinct
+     * timeout and sleep values, so a swapped setting or a missing sleep fails
+     * instead of passing on the upper bound alone.
+     *
+     * @param table             the table to lock (as passed to LOCK TABLE)
+     * @param mode              the lock mode the competing session holds
+     * @param lockTimeout       the per-attempt timeout in ms
+     * @param sleepTime         the retry sleep in ms
+     * @param statementDuration the retry budget in ms
+     * @param maxMillis         the maximum elapsed time allowed
+     * @param call              the call expected to give up
+     * @throws SQLException         if the competing connection cannot be opened
+     * @throws InterruptedException if waiting for the lock is interrupted
+     */
+    protected void assertGivesUpWithLockSettings(String table, String mode,
+                                                 int lockTimeout, int sleepTime, int statementDuration,
+                                                 long maxMillis, Executable call)
+            throws SQLException, InterruptedException {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdTableLock(other, table, mode);
+            awaitTableLockHeld(table, lockModeName(mode), holderPid);
+
+            long startedAt = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class, call::execute);
+            long elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            assertTrue(elapsedMillis >= statementDuration,
+                    () -> "the call gave up before the retry budget elapsed: elapsed=" + elapsedMillis + " ms");
+            assertTrue(elapsedMillis < maxMillis,
+                    () -> "the call did not give up within " + maxMillis + " ms; took " + elapsedMillis + " ms");
+
+            String message = failure.getMessage();
+            String budgetText = "retry budget " + statementDuration + " ms";
+            assertTrue(message != null && message.contains(budgetText),
+                    () -> "the error should report the configured retry budget '" + budgetText + "': " + message);
+            Matcher matcher = Pattern.compile(
+                    "after (\\d+) attempt\\(s\\) in (\\d+) ms \\(retry budget "
+                            + statementDuration + " ms\\)").matcher(message);
+            assertTrue(matcher.find(),
+                    () -> "the error should report the attempts, elapsed time and budget: " + message);
+
+            int attempts = Integer.parseInt(matcher.group(1));
+            int calculatedExpectedAttempts = 1;
+            while (calculatedExpectedAttempts * (long) lockTimeout
+                    + (calculatedExpectedAttempts - 1L) * sleepTime < statementDuration) {
+                calculatedExpectedAttempts++;
+            }
+            final int expectedAttempts = calculatedExpectedAttempts;
+            final int minimumAttempts = Math.max(1, expectedAttempts - 1);
+            assertTrue(attempts >= minimumAttempts && attempts <= expectedAttempts,
+                    () -> "attempt count " + attempts + " is outside the expected range "
+                            + minimumAttempts + ".." + expectedAttempts
+                            + " for timeout=" + lockTimeout + " ms, sleep=" + sleepTime
+                            + " ms, budget=" + statementDuration + " ms: " + message);
+        }
+    }
+
+    /**
+     * Sets the table's lock settings to the distinct settings values, runs each
+     * call while the table is locked, asserts it gives up with the configured
+     * budget, and clears the table-level row afterwards.
+     *
+     * @param schema the table schema
+     * @param table  the table name
+     * @param mode   the lock mode the competing session holds
+     * @param calls  the calls expected to give up with the table settings
+     * @throws Exception if any call fails the assertion
+     */
+    protected void assertGivesUpWithTableLockSettings(String schema, String table, String mode,
+                                                      Executable... calls)
+            throws Exception {
+        if (calls.length == 0) {
+            throw new IllegalArgumentException("at least one call is required");
+        }
+        setTableLockSettings(schema, table, DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                DISTINCT_STATEMENT_DURATION);
+        try {
+            for (Executable call : calls) {
+                assertGivesUpWithLockSettings(schema + "." + table, mode,
+                        DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                        DISTINCT_GIVE_UP_MILLIS, call);
+            }
+        } finally {
+            clearTableLockSettings(schema, table);
+        }
+    }
+
+    /**
+     * Runs each call while the table is locked and asserts the call uses the
+     * database-level lock settings. The database defaults are temporarily set to
+     * the distinct settings values and restored afterwards.
+     *
+     * @param table the table to lock
+     * @param mode  the lock mode the competing session holds
+     * @param calls the calls expected to give up with the database settings
+     * @throws Exception if any call fails the assertion
+     */
+    protected void assertGivesUpWithDatabaseLockSettings(String table, String mode, Executable... calls)
+            throws Exception {
+        if (calls.length == 0) {
+            throw new IllegalArgumentException("at least one call is required");
+        }
+        Record previous = getDatabaseLockSettings();
+        try {
+            setDatabaseLockSettings(DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                    DISTINCT_STATEMENT_DURATION);
+            for (Executable call : calls) {
+                assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + table, mode,
+                        DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                        DISTINCT_GIVE_UP_MILLIS, call);
+            }
+        } finally {
+            restoreDatabaseDefaults(
+                    previous.get("ddl_lock_timeout", Integer.class),
+                    previous.get("sleep_time", Integer.class),
+                    previous.get("statement_duration", Integer.class));
+        }
     }
 
     /**

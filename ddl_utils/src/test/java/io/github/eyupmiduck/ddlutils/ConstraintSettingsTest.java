@@ -66,11 +66,19 @@ class ConstraintSettingsTest extends PostgresTestBase {
     }
 
     /**
-     * add_check_constraint uses the database defaults.
+     * add_check_constraint uses the database-level settings: a distinctive
+     * database budget is honoured under contention, and the constraint is added
+     * once the lock is released.
      */
     @Test
-    void addCheckConstraintUsesDatabaseDefaults() {
+    void addCheckConstraintUsesDatabaseDefaults() throws Exception {
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + TARGET + " (value) VALUES (1)");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "positive", "value > 0"));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "positive"),
+                "a call that gave up must not have created the constraint");
 
         Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "positive", "value > 0");
 
@@ -79,26 +87,40 @@ class ConstraintSettingsTest extends PostgresTestBase {
 
     /**
      * The wrappers pass the table-level lock settings to the helpers: the
-     * table's statement budget is far below the database default (30000 ms), so
-     * a held lock makes the call give up quickly.
+     * distinct timeout, sleep and budget are reflected in the message and
+     * attempt count, so a swapped or miswired setting fails.
      */
     @Test
     void usesTableLockSettings() throws Exception {
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 100, 100, 300);
-
-        assertGivesUpWhileTableLocked(TARGET, 2000,
-                () -> Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "positive", "value > 0"));
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "positive", "value > 0"));
 
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "positive"),
                 "a call that gave up must not have created the constraint");
     }
 
     /**
-     * drop_constraint and rename_constraint use the database defaults.
+     * drop_constraint and rename_constraint use the database-level settings
+     * under contention, then drop and rename once the lock is released.
      */
     @Test
-    void dropAndRenameUseDatabaseDefaults() {
+    void dropAndRenameUseDatabaseDefaults() throws Exception {
         Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name", "value > 0");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "old_name"),
+                "a failed drop must leave the constraint in place");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.renameConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "old_name", "new_name"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "old_name"),
+                "a failed rename must leave the old name in place");
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "new_name"),
+                "a failed rename must not create the new name");
+
         Routines.renameConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name", "new_name");
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "old_name"));
         assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "new_name"));
@@ -109,20 +131,21 @@ class ConstraintSettingsTest extends PostgresTestBase {
 
     /**
      * drop_constraint and rename_constraint pass the table-level lock settings
-     * to the helpers; a held ACCESS SHARE lock makes each give up quickly.
+     * to the helpers; a held ACCESS SHARE lock makes each give up within the
+     * distinct table budget.
      */
     @Test
     void dropAndRenameUseTableLockSettings() throws Exception {
         Routines.addCheckConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name", "value > 0");
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 100, 100, 300);
 
-        assertGivesUpWhileTableLocked(TARGET, 2000,
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
                 () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name"));
         assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "old_name"),
                 "a failed drop must leave the constraint in place");
 
-        assertGivesUpWhileTableLocked(TARGET, 2000,
-                () -> Routines.renameConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "old_name", "new_name"));
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.renameConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "old_name", "new_name"));
         assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "old_name"),
                 "a failed rename must leave the old name in place");
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "new_name"),
@@ -132,13 +155,12 @@ class ConstraintSettingsTest extends PostgresTestBase {
     /**
      * add_foreign_key passes the table-level lock settings to the helper. It
      * takes SHARE ROW EXCLUSIVE, which an ACCESS SHARE lock does not block, so
-     * the competing session holds ACCESS EXCLUSIVE.
+     * the competing session holds ACCESS EXCLUSIVE. The distinct table budget
+     * is honoured.
      */
     @Test
     void addForeignKeyUsesTableLockSettings() throws Exception {
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 100, 100, 300);
-
-        assertGivesUpWhileTableLocked(TARGET, "ACCESS EXCLUSIVE", 2000,
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS EXCLUSIVE",
                 () -> Routines.addForeignKey(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "fk_parent",
                         new String[]{"parent_id"}, PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
 
@@ -148,15 +170,12 @@ class ConstraintSettingsTest extends PostgresTestBase {
 
     /**
      * add_foreign_key honours the referenced table's lock settings too: the
-     * referenced table's budget is far below the database default, so an ACCESS
-     * EXCLUSIVE lock on it makes the call give up quickly even though the
-     * source table still uses the default settings.
+     * referenced table's distinct budget is honoured while it is locked, even
+     * though the source table still uses the default settings.
      */
     @Test
     void addForeignKeyUsesReferencedTableLockSettings() throws Exception {
-        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, 100, 100, 300);
-
-        assertGivesUpWhileTableLocked(REFERENCED, "ACCESS EXCLUSIVE", 2000,
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, REFERENCED, "ACCESS EXCLUSIVE",
                 () -> Routines.addForeignKey(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "fk_parent",
                         new String[]{"parent_id"}, PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
 

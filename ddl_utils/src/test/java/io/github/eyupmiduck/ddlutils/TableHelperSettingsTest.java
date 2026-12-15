@@ -55,11 +55,18 @@ class TableHelperSettingsTest extends PostgresTestBase {
     }
 
     /**
-     * add_primary_key_using_index uses the database defaults.
+     * add_primary_key_using_index uses the database-level settings: a
+     * distinctive database budget is honoured under contention, and the key is
+     * attached once the lock is released.
      */
     @Test
-    void addPrimaryKeyUsesDatabaseDefaults() {
+    void addPrimaryKeyUsesDatabaseDefaults() throws Exception {
         dsl.execute("CREATE UNIQUE INDEX pk_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (id)");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.addPrimaryKeyUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "pk", "pk_idx"));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "pk"),
+                "a call that gave up must not have created the primary key");
 
         Routines.addPrimaryKeyUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "pk", "pk_idx");
 
@@ -67,12 +74,26 @@ class TableHelperSettingsTest extends PostgresTestBase {
     }
 
     /**
-     * add_unique_constraint_using_index and add_foreign_key use the database
-     * defaults.
+     * add_unique_constraint_using_index and add_foreign_key use the
+     * database-level settings under contention, then add the constraints once
+     * the lock is released.
      */
     @Test
-    void addUniqueAndForeignKeyUseDatabaseDefaults() {
+    void addUniqueAndForeignKeyUseDatabaseDefaults() throws Exception {
         dsl.execute("CREATE UNIQUE INDEX code_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (code)");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.addUniqueConstraintUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "code_uq", "code_idx"));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "code_uq"),
+                "a call that gave up must not have created the unique constraint");
+
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS EXCLUSIVE",
+                () -> Routines.addForeignKey(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "fk_parent",
+                        new String[]{"parent_id"}, PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a call that gave up must not have created the foreign key");
+
         Routines.addUniqueConstraintUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "code_uq", "code_idx");
         assertEquals("u", constraintType(PUBLIC_SCHEMA, "code_uq"));
 
@@ -82,10 +103,16 @@ class TableHelperSettingsTest extends PostgresTestBase {
     }
 
     /**
-     * rename_table uses the database defaults.
+     * rename_table uses the database-level settings under contention, then
+     * renames the table once the lock is released.
      */
     @Test
-    void renameTableUsesDatabaseDefaults() {
+    void renameTableUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(TARGET, "ACCESS SHARE",
+                () -> Routines.renameTable(dsl.configuration(), PUBLIC_SCHEMA, TARGET, RENAMED));
+        assertTrue(tableExists(TARGET), "a rename that gave up must leave the table name in place");
+        assertFalse(tableExists(RENAMED), "a rename that gave up must not create the new name");
+
         Routines.renameTable(dsl.configuration(), PUBLIC_SCHEMA, TARGET, RENAMED);
 
         assertTrue(tableExists(RENAMED));
@@ -94,26 +121,33 @@ class TableHelperSettingsTest extends PostgresTestBase {
     /**
      * rename_table, add_primary_key_using_index and
      * add_unique_constraint_using_index pass the table-level lock settings to
-     * their helpers; a held ACCESS SHARE lock makes each give up quickly, and
-     * each call that gave up must have left the catalog unchanged.
+     * their helpers; the distinct table budget is honoured and each call that
+     * gave up leaves the catalog unchanged.
      */
     @Test
     void usesTableLockSettings() throws Exception {
         dsl.execute("CREATE UNIQUE INDEX pk_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (id)");
         dsl.execute("CREATE UNIQUE INDEX code_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (code)");
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 100, 100, 300);
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                DISTINCT_STATEMENT_DURATION);
 
-        assertGivesUpWhileTableLocked(TARGET, 2000,
+        assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + TARGET, "ACCESS SHARE",
+                DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                DISTINCT_GIVE_UP_MILLIS,
                 () -> Routines.renameTable(dsl.configuration(), PUBLIC_SCHEMA, TARGET, RENAMED));
         assertTrue(tableExists(TARGET), "a rename that gave up must leave the table name in place");
         assertFalse(tableExists(RENAMED), "a rename that gave up must not create the new name");
 
-        assertGivesUpWhileTableLocked(TARGET, 2000,
+        assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + TARGET, "ACCESS SHARE",
+                DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                DISTINCT_GIVE_UP_MILLIS,
                 () -> Routines.addPrimaryKeyUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "pk", "pk_idx"));
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "pk"),
                 "a call that gave up must not have created the primary key");
 
-        assertGivesUpWhileTableLocked(TARGET, 2000,
+        assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + TARGET, "ACCESS SHARE",
+                DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                DISTINCT_GIVE_UP_MILLIS,
                 () -> Routines.addUniqueConstraintUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
                         "code_uq", "code_idx"));
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "code_uq"),

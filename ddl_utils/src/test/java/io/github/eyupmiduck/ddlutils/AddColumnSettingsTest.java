@@ -19,11 +19,16 @@ class AddColumnSettingsTest extends SingleTableTest {
     }
 
     /**
-     * add_column adds the column using the database defaults when no table or
-     * schema override exists.
+     * add_column uses the database-level settings when no table or schema
+     * override exists: a distinctive database budget is honoured under
+     * contention, and the call succeeds once the lock is released.
      */
     @Test
-    void addColumnUsesDatabaseDefaults() {
+    void addColumnUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> addColumn("blocked", "text", false, "'none'"));
+        assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "blocked"));
+
         addColumn("note", "text", false, "'none'");
 
         assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "note"));
@@ -45,10 +50,16 @@ class AddColumnSettingsTest extends SingleTableTest {
     }
 
     /**
-     * add_columns adds several columns in one call using the database defaults.
+     * add_columns uses the database-level settings under contention, then adds
+     * several columns in one call once the lock is released.
      */
     @Test
-    void addColumnsUsesDatabaseDefaults() {
+    void addColumnsUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> addColumns(new String[]{"blocked_multi"}, new String[]{"int"},
+                        new String[]{null}, new Boolean[]{true}));
+        assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "blocked_multi"));
+
         addColumns(
                 new String[]{"first", "second"},
                 new String[]{"int", "text"},

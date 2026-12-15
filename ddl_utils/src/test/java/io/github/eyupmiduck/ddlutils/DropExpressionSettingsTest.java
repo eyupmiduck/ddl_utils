@@ -18,10 +18,17 @@ class DropExpressionSettingsTest extends SingleTableTest {
     }
 
     /**
-     * Drops the generated expression using the database defaults.
+     * Drops the generated expression using the database-level settings: a
+     * distinctive database budget is honoured under contention, and the
+     * expression is dropped once the lock is released.
      */
     @Test
-    void dropExpressionUsesDatabaseDefaults() {
+    void dropExpressionUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.dropExpression(dsl.configuration(), PUBLIC_SCHEMA, target(), "b"));
+        assertTrue(isGenerated(PUBLIC_SCHEMA, target(), "b"),
+                "a call that gave up must not have dropped the generated expression");
+
         Routines.dropExpression(dsl.configuration(), PUBLIC_SCHEMA, target(), "b");
 
         assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "b"));
