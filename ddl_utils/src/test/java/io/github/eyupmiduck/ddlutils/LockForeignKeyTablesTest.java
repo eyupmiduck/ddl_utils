@@ -152,21 +152,120 @@ class LockForeignKeyTablesTest extends PostgresTestBase {
     }
 
     /**
-     * A self-referencing validate pair (SHARE UPDATE EXCLUSIVE on the source,
-     * ROW SHARE on the referenced side) collapses to exactly one
-     * SHARE UPDATE EXCLUSIVE lock on the single table, not an escalated SHARE
-     * ROW EXCLUSIVE lock.
+     * A self-referencing key locks its one table exactly once in the stronger
+     * requested mode: add uses SHARE ROW EXCLUSIVE, validate collapses to
+     * SHARE UPDATE EXCLUSIVE, and a row-share pair stays ROW SHARE.
      */
     @Test
-    void selfReferenceValidateLocksOnceInShareUpdateExclusive() {
+    void selfReferenceLocksTheTableOnceInTheStrongerMode() {
+        assertEquals(List.of("ShareRowExclusiveLock"),
+                selfLockModes("share row exclusive", "share row exclusive"));
+        assertEquals(List.of("ShareUpdateExclusiveLock"),
+                selfLockModes("share update exclusive", "row share"));
+        assertEquals(List.of("RowShareLock"),
+                selfLockModes("row share", "row share"));
+    }
+
+    /**
+     * The pair lock always tries the lower-OID table first, regardless of
+     * which argument names it. With the lower-OID table blocked, the worker is
+     * waiting on it and never holds a granted lock on the higher-OID table.
+     */
+    @Test
+    void locksTheLowerOidTableFirstRegardlessOfArgumentOrder() throws Exception {
+        for (boolean reversed : new boolean[]{false, true}) {
+            try (Connection holder = openTestConnection();
+                 Connection worker = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + SOURCE, "ACCESS EXCLUSIVE");
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + SOURCE, "AccessExclusiveLock", holderPid);
+
+                int workerPid = backendPid(worker);
+                ExecutorService pool = Executors.newSingleThreadExecutor();
+                try {
+                    Future<Throwable> future = pool.submit(() -> {
+                        try {
+                            if (reversed) {
+                                lockPair(worker, REFERENCED, "share row exclusive", 150, 40, 700,
+                                        SOURCE, "share row exclusive", 150, 40, 700);
+                            } else {
+                                lockPair(worker, SOURCE, "share row exclusive", 150, 40, 700,
+                                        REFERENCED, "share row exclusive", 150, 40, 700);
+                            }
+                            return null;
+                        } catch (Throwable failure) {
+                            return failure;
+                        }
+                    });
+
+                    awaitWaitingOnRelation(workerPid, SOURCE);
+                    Boolean holdsHigher = dsl.fetchOne("""
+                            SELECT EXISTS (
+                                SELECT 1
+                                FROM pg_locks l
+                                JOIN pg_class c ON c.oid = l.relation
+                                JOIN pg_namespace n ON n.oid = c.relnamespace
+                                WHERE l.pid = ?
+                                  AND l.locktype = 'relation'
+                                  AND n.nspname = ?
+                                  AND c.relname = ?
+                                  AND l.granted
+                            )
+                            """, workerPid, PUBLIC_SCHEMA, REFERENCED).get(0, Boolean.class);
+                    assertFalse(Boolean.TRUE.equals(holdsHigher),
+                            () -> "the higher-OID table must not be locked before the lower-OID table"
+                                    + (reversed ? " (reversed arguments)" : ""));
+
+                    Throwable failure = future.get(5, TimeUnit.SECONDS);
+                    assertNotNull(failure);
+                    assertEquals("55P03", sqlState(failure));
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+        }
+    }
+
+    /**
+     * Only the explicitly allowed lock modes are accepted; an unknown or
+     * write-blocking mode is rejected with 22023 before any lock is taken.
+     */
+    @Test
+    void rejectsModesOutsideTheAllowList() {
+        assertSqlState("22023", () -> Routines.lockForeignKeyTables(dsl.configuration(),
+                PUBLIC_SCHEMA, SOURCE, "access exclusive", 100, 10, 1000,
+                PUBLIC_SCHEMA, REFERENCED, "share row exclusive", 100, 10, 1000));
+        assertSqlState("22023", () -> Routines.lockForeignKeyTables(dsl.configuration(),
+                PUBLIC_SCHEMA, SOURCE, "share row exclusive", 100, 10, 1000,
+                PUBLIC_SCHEMA, REFERENCED, "share", 100, 10, 1000));
+    }
+
+    /**
+     * Missing relations fall through to PostgreSQL's own LOCK TABLE errors
+     * (42P01 for a missing table, 3F000 for a missing schema) rather than a
+     * misleading 55P03.
+     */
+    @Test
+    void reportsMissingRelationsWithThePostgresError() {
+        assertSqlState("42P01", () -> Routines.lockForeignKeyTables(dsl.configuration(),
+                PUBLIC_SCHEMA, "lock_fk_tables_missing", "share row exclusive", 100, 10, 1000,
+                PUBLIC_SCHEMA, REFERENCED, "share row exclusive", 100, 10, 1000));
+        assertSqlState("42P01", () -> Routines.lockForeignKeyTables(dsl.configuration(),
+                PUBLIC_SCHEMA, SOURCE, "share row exclusive", 100, 10, 1000,
+                PUBLIC_SCHEMA, "lock_fk_tables_missing", "share row exclusive", 100, 10, 1000));
+        assertSqlState("3F000", () -> Routines.lockForeignKeyTables(dsl.configuration(),
+                PUBLIC_SCHEMA, SOURCE, "share row exclusive", 100, 10, 1000,
+                "lock_fk_tables_missing_schema", REFERENCED, "share row exclusive", 100, 10, 1000));
+    }
+
+    private List<String> selfLockModes(String sourceMode, String referencedMode) {
         long tableOid = relationOid(PUBLIC_SCHEMA + "." + SOURCE);
-        dsl.transaction(configuration -> {
+        return dsl.transactionResult(configuration -> {
             DSLContext tx = DSL.using(configuration);
             Routines.lockForeignKeyTables(tx.configuration(),
-                    PUBLIC_SCHEMA, SOURCE, "share update exclusive", 100, 10, 1000,
-                    PUBLIC_SCHEMA, SOURCE, "row share", 100, 10, 1000);
+                    PUBLIC_SCHEMA, SOURCE, sourceMode, 100, 10, 1000,
+                    PUBLIC_SCHEMA, SOURCE, referencedMode, 100, 10, 1000);
 
-            List<String> modes = tx.fetch("""
+            return tx.fetch("""
                     SELECT l.mode
                     FROM pg_locks l
                     WHERE l.pid = pg_backend_pid()
@@ -175,7 +274,6 @@ class LockForeignKeyTablesTest extends PostgresTestBase {
                       AND l.granted
                     ORDER BY l.mode
                     """, tableOid).getValues(0, String.class);
-            assertEquals(List.of("ShareUpdateExclusiveLock"), modes);
         });
     }
 

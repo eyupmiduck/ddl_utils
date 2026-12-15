@@ -58,10 +58,17 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
     void createTables() {
         createTestTable(LEFT, "id int PRIMARY KEY, right_id int");
         createTestTable(RIGHT, "id int PRIMARY KEY, left_id int");
+        // Above deadlock_timeout (1 s): a missing pre-lock surfaces as 40P01
+        // from the deadlock detector instead of being hidden as a 55P03 that
+        // the retry loop rolls back and retries.
+        setTableLockSettings(PUBLIC_SCHEMA, LEFT, 3000, 10, 8000);
+        setTableLockSettings(PUBLIC_SCHEMA, RIGHT, 3000, 10, 8000);
     }
 
     @AfterEach
     void dropTables() {
+        clearTableLockSettings(PUBLIC_SCHEMA, LEFT);
+        clearTableLockSettings(PUBLIC_SCHEMA, RIGHT);
         // Drop the keys first: one of them may depend on the other table, and a
         // failed test may leave only one in place.
         dropConstraintIfExists(LEFT, FORWARD);
@@ -72,9 +79,11 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
 
     /**
      * Two sessions add reciprocal foreign keys through the wrapper at the same
-     * time. The pre-lock takes both tables in the same OID order, so both keys
-     * are created without a deadlock error; without the pre-lock, PostgreSQL
-     * could take the tables in opposite orders inside the ALTER.
+     * time, with lock_timeout above deadlock_timeout so a missing pre-lock
+     * would surface as a deadlock rather than being retried away. The pre-lock
+     * takes both tables in the same OID order, so both keys are created without
+     * a deadlock error; without the pre-lock, PostgreSQL could take the tables
+     * in opposite orders inside the ALTER.
      */
     @Test
     void reciprocalWrapperCallsDoNotDeadlock() throws Exception {
