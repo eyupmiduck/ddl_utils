@@ -9,7 +9,8 @@ CREATE OR REPLACE FUNCTION ddl_utils.rename_table(
 AS
 $$
 DECLARE
-    l_settings ddl_utils.lock_settings;
+    l_settings              ddl_utils.lock_settings;
+    l_previous_lock_timeout text;
 BEGIN
     -- Lock-aware wrapper: resolves the settings for the table and delegates to
     -- the generic helper.
@@ -32,14 +33,29 @@ BEGIN
     -- The move is one SECURITY DEFINER statement (the caller has only SELECT on
     -- the settings table): no read-then-delete window, and an existing row for
     -- the destination is replaced with a NOTICE.
+    --
+    -- Keep the table's lock_timeout in force for the move: the table rename
+    -- holds ACCESS EXCLUSIVE until this transaction ends, so waiting unbounded
+    -- on a locked settings row would queue every query on the renamed table
+    -- behind it. A contended settings row fails closed with 55P03 within the
+    -- table's per-attempt timeout and rolls the whole rename back.
+    l_previous_lock_timeout := pg_catalog.current_setting('lock_timeout');
+    PERFORM pg_catalog.set_config(
+            'lock_timeout',
+            pg_catalog.format('%sms', l_settings.ddl_lock_timeout),
+            true
+            );
     PERFORM ddl_utils.move_table_lock_settings(
             i_schema_name => i_schema_name,
             i_table_name => i_table_name,
             i_new_table_name => i_new_table_name
             );
+    PERFORM pg_catalog.set_config('lock_timeout', l_previous_lock_timeout, true);
 END;
 $$;
 
 COMMENT ON FUNCTION ddl_utils.rename_table IS
     'Lock-aware wrapper: renames a table and moves its table lock settings to the '
-        'new name.';
+        'new name. The settings move is bounded by the table''s ddl_lock_timeout '
+        'and fails closed with 55P03 without renaming if the settings rows are '
+        'contended.';

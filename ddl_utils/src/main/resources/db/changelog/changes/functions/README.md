@@ -412,7 +412,10 @@ constraint equivalent of the primary-key convergence helper.
 ### `ddl_utils.rename_table(i_schema_name, i_table_name, i_new_table_name)`
 
 Lock-aware wrapper over `ddl_utils_lib.rename_table`; also moves the table's
-lock-settings row to the new name.
+lock-settings row to the new name. The move runs under the table's
+`ddl_lock_timeout`, so a contended settings row fails closed with `55P03`
+within that timeout and rolls the rename back instead of holding `ACCESS
+EXCLUSIVE` while waiting without bound.
 
 `ddl_utils.add_check_constraint`, `add_foreign_key`, `drop_constraint`,
 `rename_constraint`, `add_primary_key_using_index`,
@@ -426,9 +429,10 @@ both the referencing and referenced tables' lock settings and pre-locks both in
 a deterministic order. The two `*_using_index` helpers attach a pre-built
 unique index (`CREATE UNIQUE INDEX CONCURRENTLY`), which is metadata-only when
 the index is valid. `ddl_utils.rename_table` also moves the table's lock
-settings to the new name in one statement (`ddl_utils.move_table_lock_settings`);
-a missing source row makes that move a no-op (a destination row is left
-untouched), while an existing destination row is replaced with a `NOTICE`.
+settings to the new name in one statement (`ddl_utils.move_table_lock_settings`)
+under the table's `ddl_lock_timeout`; a missing source row makes that move a
+no-op (a destination row is left untouched), while an existing destination row
+is replaced with a `NOTICE`.
 
 ## `ddl_utils_lib`
 
