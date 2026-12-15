@@ -163,9 +163,9 @@ class AlterTableTest extends SingleTableTest {
      * releases its lock. The lock is held when the call starts and released on
      * a background thread after a delay, so a successful call that waited at
      * least the release delay proves it observed contention rather than
-     * applying the ALTER immediately. (This does not by itself prove a retry: a
-     * single blocking attempt would also pass. That the loop retries and then
-     * gives up is proved by {@link #givesUpAfterStatementDuration}.)
+     * applying the ALTER immediately. The retry attempt count, sleep and budget
+     * are pinned by {@link #givesUpAfterStatementDuration} and
+     * {@code ExecuteWithLockRetryTest#givesUpAfterExpectedAttemptsAndReportsContext}.
      */
     @Test
     void retriesUntilTheLockIsAvailable() {
@@ -183,11 +183,12 @@ class AlterTableTest extends SingleTableTest {
 
     /**
      * Gives up with a lock-not-available error once the call exceeds
-     * {@code i_statement_duration}, leaving the table unaltered.
+     * {@code i_statement_duration}, waiting at least the budget and leaving the
+     * table unaltered.
      */
     @Test
     void givesUpAfterStatementDuration() throws Exception {
-        assertGivesUpWhileTableLocked(target(), 2000,
+        assertGivesUpWithLockSettings(target(), "ACCESS SHARE", 100, 100, 300, 2000,
                 () -> alterTable(PUBLIC_SCHEMA, target(), "ADD COLUMN never int", 100, 100, 300));
 
         assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "never"));

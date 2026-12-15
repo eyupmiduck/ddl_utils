@@ -15,6 +15,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -70,6 +72,73 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
         });
 
         assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "blocked"));
+    }
+
+    /**
+     * With the lock held for the whole call and the distinct settings
+     * 50/400/1200, the runner gives up after the expected three or four
+     * attempts, reports the context as the message prefix and the actual
+     * elapsed time, waits at least the full budget, and leaves the table
+     * unchanged. A busy spin (no sleep) or a shrunken budget fails this check.
+     */
+    @Test
+    void givesUpAfterExpectedAttemptsAndReportsContext() throws Exception {
+        String context = "distinctive-retry-context";
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdAccessShareLock(other, TABLE);
+            awaitAccessShareLockHeld(TABLE, holderPid);
+
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.executeWithLockRetry(
+                            dsl.configuration(),
+                            "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN blocked int",
+                            context, 50, 400, 1200));
+            long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            long budgetMillis = 1200;
+            assertTrue(elapsedMillis >= budgetMillis,
+                    () -> "the call must wait at least the retry budget; elapsed=" + elapsedMillis + " ms");
+
+            String message = failure.getMessage();
+            assertNotNull(message);
+            Matcher matcher = Pattern.compile(
+                    "ERROR: " + Pattern.quote(context)
+                            + " after (\\d+) attempt\\(s\\) in (\\d+) ms \\(retry budget 1200 ms\\)")
+                    .matcher(message);
+            assertTrue(matcher.find(),
+                    () -> "the context must prefix the server message after ERROR: " + message);
+            int attempts = Integer.parseInt(matcher.group(1));
+            int reportedMillis = Integer.parseInt(matcher.group(2));
+            assertTrue(attempts >= 3 && attempts <= 4,
+                    () -> "expected 3-4 attempts with timeout 50 ms, sleep 400 ms and budget 1200 ms, got "
+                            + attempts + ": " + message);
+            assertTrue(reportedMillis >= budgetMillis,
+                    () -> "reported elapsed time must be at least the budget: " + message);
+        }
+
+        assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "blocked"),
+                "a confident retry failure must leave the table unchanged");
+    }
+
+    /**
+     * A zero lock_timeout makes one blocking attempt instead of timing out: the
+     * call waits for the competing session to release the lock and then
+     * succeeds, as documented.
+     */
+    @Test
+    void zeroLockTimeoutWaitsUntilTheLockIsReleased() {
+        long started = System.nanoTime();
+        runWhileTableLocked(TABLE, 500, () -> Routines.executeWithLockRetry(
+                dsl.configuration(),
+                "ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN waited int",
+                "zero-timeout", 0, 10, 100));
+        long elapsedMillis = (System.nanoTime() - started) / 1_000_000;
+
+        assertTrue(elapsedMillis >= 400,
+                () -> "the zero-timeout call should have waited for the holder; elapsed=" + elapsedMillis + " ms");
+        assertTrue(hasColumn(PUBLIC_SCHEMA, TABLE, "waited"));
     }
 
     /**
