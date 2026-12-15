@@ -23,4 +23,4 @@ jobs:
     uses: eyupmiduck/workflow_library/.github/workflows/postgres-bleeding-edge.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
     with:
       project: ddl_utils
-      maven-command: ./mvnw --batch-mode --no-transfer-progress clean verify
+      maven-command: timeout 60m ./mvnw --batch-mode --no-transfer-progress clean verify

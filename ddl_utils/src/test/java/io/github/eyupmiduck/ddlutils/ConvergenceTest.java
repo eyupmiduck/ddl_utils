@@ -166,12 +166,7 @@ class ConvergenceTest extends PostgresTestBase {
     @Test
     void addUniqueConstraintUsingIndexIfAbsentBoundsAdvisoryWait() throws Exception {
         dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
-        long lockKey = ((Number) dsl.fetchValue("""
-                SELECT ddl_utils_lib.operation_lock_key(
-                    'ddl_utils_lib.add_constraint_using_index_if_absent',
-                    ARRAY [pg_catalog.format('%I.%I', ?, ?), pg_catalog.format('%I', ?)]
-                        ::ddl_utils.non_empty_non_null_text_array)
-                """, PUBLIC_SCHEMA, TARGET, "target_note_idx")).longValue();
+        long lockKey = addUniqueConstraintLockKey("target_note_idx");
 
         setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
                 DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
@@ -416,31 +411,77 @@ class ConvergenceTest extends PostgresTestBase {
     }
 
     /**
-     * Two sessions attaching the same unique constraint converge: the advisory
-     * lock serializes the check-and-attach, and the second call becomes a no-op.
+     * Two sessions attaching the same unique constraint are serialized by the
+     * operation advisory lock: while a holder owns the exact key both calls
+     * wait (deterministically observed in pg_locks), no constraint is created,
+     * and after release both converge to the single validated constraint.
      */
     @Test
     void addUniqueConstraintUsingIndexIfAbsentConcurrentCallsConverge() throws Exception {
         dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        long lockKey = addUniqueConstraintLockKey("target_note_idx");
 
-        CyclicBarrier barrier = new CyclicBarrier(2);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        tasks.add(() -> callAddUniqueConcurrently(barrier));
-        tasks.add(() -> callAddUniqueConcurrently(barrier));
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try (Connection holder = openTestConnection()) {
+            holder.setAutoCommit(false);
+            DSL.using(holder).fetchOne("SELECT pg_catalog.pg_advisory_xact_lock(?)", lockKey);
 
-        runConcurrently(tasks);
+            List<Future<Void>> futures = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                futures.add(pool.submit(() -> {
+                    try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
+                        Routines.addUniqueConstraintUsingIndexIfAbsent(
+                                DSL.using(connection, SQLDialect.POSTGRES).configuration(),
+                                PUBLIC_SCHEMA, TARGET, "note_uq", "target_note_idx");
+                    }
+                    return null;
+                }));
+            }
+
+            awaitAdvisoryWaiters(lockKey, 2);
+            assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "note_uq"),
+                    "no worker may attach the constraint while the advisory key is held");
+
+            holder.rollback();
+            for (Future<Void> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
 
         assertValidated(PUBLIC_SCHEMA, TARGET, "note_uq");
     }
 
-    private Void callAddUniqueConcurrently(CyclicBarrier barrier) throws Exception {
-        try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-            barrier.await(10, TimeUnit.SECONDS);
-            Routines.addUniqueConstraintUsingIndexIfAbsent(
-                    DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                    PUBLIC_SCHEMA, TARGET, "note_uq", "target_note_idx");
+    private long addUniqueConstraintLockKey(String indexName) {
+        return ((Number) dsl.fetchValue("""
+                SELECT ddl_utils_lib.operation_lock_key(
+                    'ddl_utils_lib.add_constraint_using_index_if_absent',
+                    ARRAY [pg_catalog.format('%I.%I', ?, ?), pg_catalog.format('%I', ?)]
+                        ::ddl_utils.non_empty_non_null_text_array)
+                """, PUBLIC_SCHEMA, TARGET, indexName)).longValue();
+    }
+
+    private void awaitAdvisoryWaiters(long key, int expected) throws InterruptedException {
+        long classId = key >>> 32;
+        long objectId = key & 0xFFFFFFFFL;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Integer waiting = dsl.fetchOne("""
+                    SELECT count(*)::int AS waiters
+                    FROM pg_locks
+                    WHERE locktype = 'advisory'
+                      AND objsubid = 1
+                      AND classid = ?::oid
+                      AND objid = ?::oid
+                      AND NOT granted
+                    """, classId, objectId).get("waiters", Integer.class);
+            if (waiting != null && waiting >= expected) {
+                return;
+            }
+            Thread.sleep(20);
         }
-        return null;
+        fail("the workers did not wait on the operation advisory key");
     }
 
     private void assertNoOpWhileTableLocked(org.junit.jupiter.api.function.Executable call) throws Exception {

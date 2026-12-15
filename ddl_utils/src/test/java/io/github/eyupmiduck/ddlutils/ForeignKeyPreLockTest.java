@@ -8,19 +8,19 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * Verifies the reciprocal-call lock ordering of the
- * {@code ddl_utils.add_foreign_key} wrapper: two sessions adding foreign keys
- * in opposite directions pre-lock both tables in OID order before the
- * {@code ALTER TABLE}, so neither can hold the lower-OID table while waiting
- * for the higher-OID one in the opposite order.
+ * Verifies deterministically that the {@code ddl_utils.add_foreign_key} wrapper
+ * pre-locks both tables in OID order before the {@code ALTER TABLE}: with the
+ * lower-OID referenced table blocked, the wrapper waits on it without holding
+ * any lock on the higher-OID source table, which is what prevents reciprocal
+ * calls from deadlocking.
  */
 class ForeignKeyPreLockTest extends PostgresTestBase {
 
@@ -30,39 +30,17 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
     private static final String REVERSE = "fk_right_to_left";
     private static final String WORKER_STATEMENT_TIMEOUT = "15s";
 
-    private static void runConcurrently(List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(tasks.size());
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent add_foreign_key call did not finish within 30 s", e);
-                } catch (ExecutionException e) {
-                    fail("a concurrent add_foreign_key call failed: " + e.getCause(), e.getCause());
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     @BeforeEach
     void createTables() {
         createTestTable(LEFT, "id int PRIMARY KEY, right_id int");
         createTestTable(RIGHT, "id int PRIMARY KEY, left_id int");
-        // Above deadlock_timeout (1 s): a missing pre-lock surfaces as 40P01
-        // from the deadlock detector instead of being hidden as a 55P03 that
-        // the retry loop rolls back and retries.
-        setTableLockSettings(PUBLIC_SCHEMA, LEFT, 3000, 10, 8000);
-        setTableLockSettings(PUBLIC_SCHEMA, RIGHT, 3000, 10, 8000);
+        assertTrue(relationOid(PUBLIC_SCHEMA + "." + LEFT)
+                        < relationOid(PUBLIC_SCHEMA + "." + RIGHT),
+                "LEFT must have the lower OID for the ordering assertion");
+        setTableLockSettings(PUBLIC_SCHEMA, LEFT, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        setTableLockSettings(PUBLIC_SCHEMA, RIGHT, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
     }
 
     @AfterEach
@@ -78,38 +56,95 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
     }
 
     /**
-     * Two sessions add reciprocal foreign keys through the wrapper at the same
-     * time, with lock_timeout above deadlock_timeout so a missing pre-lock
-     * would surface as a deadlock rather than being retried away. The pre-lock
-     * takes both tables in the same OID order, so both keys are created without
-     * a deadlock error; without the pre-lock, PostgreSQL could take the tables
-     * in opposite orders inside the ALTER.
+     * A wrapper add_foreign_key call with the referenced lower-OID table locked
+     * waits on that lower table first and never acquires a granted lock on the
+     * higher-OID source table; it gives up with 55P03 within the distinct
+     * budget and succeeds once the blocker is released.
      */
     @Test
-    void reciprocalWrapperCallsDoNotDeadlock() throws Exception {
-        CyclicBarrier barrier = new CyclicBarrier(2);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        tasks.add(() -> addForeignKey(barrier, LEFT, FORWARD, "right_id", RIGHT));
-        tasks.add(() -> addForeignKey(barrier, RIGHT, REVERSE, "left_id", LEFT));
+    void addForeignKeyPreLocksBothTablesInOidOrder() throws Exception {
+        try (Connection holder = openTestConnection();
+             Connection worker = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + LEFT, "ACCESS EXCLUSIVE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + LEFT, "AccessExclusiveLock", holderPid);
 
-        runConcurrently(tasks);
+            int workerPid = backendPid(worker);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<Throwable> future = pool.submit(() -> {
+                    try {
+                        addForeignKey(worker, RIGHT, REVERSE, "left_id", LEFT);
+                        return null;
+                    } catch (Throwable failure) {
+                        return failure;
+                    }
+                });
 
-        assertTrue(constraintExists(PUBLIC_SCHEMA, LEFT, FORWARD),
-                "the forward foreign key should have been created");
-        assertTrue(constraintExists(PUBLIC_SCHEMA, RIGHT, REVERSE),
-                "the reverse foreign key should have been created");
+                awaitWaitingOnRelation(workerPid, LEFT);
+                Boolean holdsHigher = dsl.fetchOne("""
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM pg_locks l
+                            JOIN pg_class c ON c.oid = l.relation
+                            JOIN pg_namespace n ON n.oid = c.relnamespace
+                            WHERE l.pid = ?
+                              AND l.locktype = 'relation'
+                              AND n.nspname = ?
+                              AND c.relname = ?
+                              AND l.granted
+                        )
+                        """, workerPid, PUBLIC_SCHEMA, RIGHT).get(0, Boolean.class);
+                assertFalse(Boolean.TRUE.equals(holdsHigher),
+                        "the higher-OID source table must not be locked while waiting on the lower-OID table");
+
+                Throwable failure = future.get(5, TimeUnit.SECONDS);
+                assertNotNull(failure, "the blocked pre-lock must exhaust its budget");
+                assertEquals("55P03", sqlState(failure));
+                assertNoRelationLocks(workerPid,
+                        PUBLIC_SCHEMA + "." + LEFT,
+                        PUBLIC_SCHEMA + "." + RIGHT);
+                assertFalse(constraintExists(PUBLIC_SCHEMA, RIGHT, REVERSE));
+
+                holder.rollback();
+                addForeignKey(worker, RIGHT, REVERSE, "left_id", LEFT);
+                assertTrue(constraintExists(PUBLIC_SCHEMA, RIGHT, REVERSE),
+                        "the foreign key should be created once the blocker is released");
+            } finally {
+                pool.shutdownNow();
+            }
+        }
     }
 
-    private Void addForeignKey(CyclicBarrier barrier, String sourceTable, String name,
-                               String sourceColumn, String referencedTable) throws Exception {
-        try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-            barrier.await(10, TimeUnit.SECONDS);
-            Routines.addForeignKey(
-                    DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                    PUBLIC_SCHEMA, sourceTable, name, new String[]{sourceColumn},
-                    PUBLIC_SCHEMA, referencedTable, new String[]{"id"});
+    private void addForeignKey(Connection connection, String sourceTable, String name,
+                               String sourceColumn, String referencedTable) {
+        Routines.addForeignKey(
+                DSL.using(connection, SQLDialect.POSTGRES).configuration(),
+                PUBLIC_SCHEMA, sourceTable, name, new String[]{sourceColumn},
+                PUBLIC_SCHEMA, referencedTable, new String[]{"id"});
+    }
+
+    private void awaitWaitingOnRelation(int pid, String table) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Boolean waiting = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND n.nspname = ?
+                          AND c.relname = ?
+                          AND NOT l.granted
+                    )
+                    """, pid, PUBLIC_SCHEMA, table).get(0, Boolean.class);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            Thread.sleep(20);
         }
-        return null;
+        fail("the worker did not wait on " + table);
     }
 
     private void dropConstraintIfExists(String table, String constraint) {

@@ -124,30 +124,26 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
-     * Concurrent callers converge on a NOT NULL column with no temporary proof
-     * left behind: every step re-reads the catalog after re-acquiring the
-     * advisory lock, so a caller cannot act on state another caller changed.
+     * The procedure is serialized by its transaction-scoped advisory lock: a
+     * call started while another session holds the key waits before creating
+     * any proof (the gate verifies the wait), then converges once the key is
+     * released with no temporary constraints left behind.
      */
     @Test
     void concurrentCallsConverge() throws Exception {
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                    "the call must not create a proof while the advisory key is held");
 
-        int callers = 4;
-        CyclicBarrier barrier = new CyclicBarrier(callers);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int i = 0; i < callers; i++) {
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureNotNull(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, target(), "note");
-                }
-                return null;
-            });
+            Throwable failure = gate.resume();
+            assertNull(failure, () -> "the serialized call should succeed after the key is released: "
+                    + failure);
         }
-
-        runConcurrently(callers, tasks);
 
         assertNotNullable(PUBLIC_SCHEMA, target(), "note");
         assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
@@ -676,34 +672,4 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
                 PUBLIC_SCHEMA, target(), "note");
     }
 
-    /**
-     * Runs the tasks on a fixed pool and waits at most 30 s for each, cancelling
-     * every worker on timeout and always shutting the pool down, so a blocked
-     * procedure cannot hang the build.
-     *
-     * @param workers the pool size
-     * @param tasks   the worker tasks
-     * @throws Exception the first worker failure, or the timeout failure
-     */
-    private void runConcurrently(int workers, List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent ensure_not_null call did not finish within 30 s", e);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-    }
 }

@@ -423,45 +423,40 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
-     * Reciprocal foreign keys on two tables serialize on the same advisory-lock
-     * slot, so concurrent calls do not deadlock in opposite table-lock order.
-     * Each worker runs with a server-side statement timeout and the test fails
-     * (cancelling every worker) rather than hanging if one does not finish.
+     * Reciprocal foreign keys on two tables use the same sorted advisory-lock
+     * key regardless of direction, so calls in opposite directions serialize
+     * instead of deadlocking in opposite table-lock order. The gate holds that
+     * exact key, verifies a reverse-direction call waits before creating
+     * anything, and then releases it to converge.
      */
     @Test
-    void reciprocalCallsDoNotDeadlock() throws Exception {
+    void reciprocalCallsSerializeOnSortedOperationLock() throws Exception {
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + REFERENCED + " ADD COLUMN target_id int");
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD CONSTRAINT target_id_key UNIQUE (id)");
+        long forwardKey = ensureForeignKeyLockKey(PUBLIC_SCHEMA, TARGET,
+                PUBLIC_SCHEMA, REFERENCED);
+        long reverseKey = ensureForeignKeyLockKey(PUBLIC_SCHEMA, REFERENCED,
+                PUBLIC_SCHEMA, TARGET);
+        assertEquals(forwardKey, reverseKey,
+                "the sorted pair key must be independent of the argument direction");
 
         try {
-            int callers = 2;
-            CyclicBarrier barrier = new CyclicBarrier(callers);
-            List<Callable<Void>> tasks = new ArrayList<>();
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureForeignKey(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, TARGET, "fk_forward", new String[]{"parent_id"},
-                            PUBLIC_SCHEMA, REFERENCED, new String[]{"id"});
-                }
-                return null;
-            });
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureForeignKey(
+            try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                    () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                    forwardKey,
+                    connection -> Routines.ensureForeignKey(
                             DSL.using(connection, SQLDialect.POSTGRES).configuration(),
                             PUBLIC_SCHEMA, REFERENCED, "fk_reverse", new String[]{"target_id"},
-                            PUBLIC_SCHEMA, TARGET, new String[]{"id"});
-                }
-                return null;
-            });
-
-            runConcurrently(callers, tasks);
-
-            assertValidated(PUBLIC_SCHEMA, TARGET, "fk_forward");
+                            PUBLIC_SCHEMA, TARGET, new String[]{"id"}))) {
+                assertFalse(constraintExists(PUBLIC_SCHEMA, REFERENCED, "fk_reverse"),
+                        "the reciprocal call must not create a constraint while the key is held");
+                Throwable failure = gate.resume();
+                assertNull(failure, () -> "the serialized reciprocal call should succeed: " + failure);
+            }
             assertValidated(PUBLIC_SCHEMA, REFERENCED, "fk_reverse");
+
+            callEnsureForeignKey("fk_forward");
+            assertValidated(PUBLIC_SCHEMA, TARGET, "fk_forward");
         } finally {
             // TARGET is dropped before REFERENCED by the class teardown, so the
             // reverse key must not be left depending on TARGET.

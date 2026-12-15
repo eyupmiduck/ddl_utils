@@ -336,30 +336,25 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
-     * Two concurrent calls for the same constraint are serialized by the
-     * procedure's transaction-scoped advisory lock, so both succeed instead of
-     * one failing with duplicate_object. Each worker runs with a server-side
-     * statement timeout, and a worker that does not finish is cancelled rather
-     * than hanging the build.
+     * The procedure is serialized by its transaction-scoped advisory lock: a
+     * call started while another session holds that key waits before creating
+     * the constraint (the gate verifies it is blocked on the key), then
+     * succeeds once the key is released.
      */
     @Test
     void concurrentCallsAreSerialized() throws Exception {
-        int callers = 2;
-        CyclicBarrier barrier = new CyclicBarrier(callers);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int i = 0; i < callers; i++) {
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureCheckConstraint(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, target(), "positive", "value > 0");
-                }
-                return null;
-            });
-        }
+        long key = ensureCheckConstraintLockKey(PUBLIC_SCHEMA, target());
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                connection -> callEnsureCheckConstraint(connection, "positive", "value > 0"))) {
+            assertFalse(constraintExists(PUBLIC_SCHEMA, target(), "positive"),
+                    "the call must not create the constraint while the advisory key is held");
 
-        runConcurrently(callers, tasks);
+            Throwable failure = gate.resume();
+            assertNull(failure, () -> "the serialized call should succeed after the key is released: "
+                    + failure);
+        }
 
         assertValidated(PUBLIC_SCHEMA, target(), "positive");
     }
@@ -377,37 +372,6 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
         assertEquals("42P01", failure.sqlState());
         assertTrue(failure.getMessage().contains("ensure_check_constraint: table"),
                 () -> "the message should name the missing table: " + failure.getMessage());
-    }
-
-    /**
-     * Runs the tasks on a fixed pool and waits at most 30 s for each, cancelling
-     * every worker on timeout and always shutting the pool down, so a blocked
-     * procedure cannot hang the build.
-     *
-     * @param workers the pool size
-     * @param tasks   the worker tasks
-     * @throws Exception the first worker failure, or the timeout failure
-     */
-    private void runConcurrently(int workers, List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent ensure_check_constraint call did not finish within 30 s", e);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
     }
 
     private void callEnsureCheckConstraint(String name, String expression) {
