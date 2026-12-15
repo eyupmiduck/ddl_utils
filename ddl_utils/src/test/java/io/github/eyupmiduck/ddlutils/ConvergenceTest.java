@@ -290,6 +290,42 @@ class ConvergenceTest extends PostgresTestBase {
     }
 
     /**
+     * A same-named combined unique constraint is not converged when the caller
+     * passes the name of a different live unique index: that request asks for a
+     * different index and fails with 42710, leaving both objects untouched.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentRejectsDifferentLiveIndex() {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT target_note_uq UNIQUE (note)");
+
+        assertSqlState("42710", () -> Routines.addUniqueConstraintUsingIndexIfAbsent(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, "target_note_uq", "target_note_idx"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "target_note_uq"));
+        assertTrue(indexExists(PUBLIC_SCHEMA, "target_note_idx"),
+                "the different live index must stay unattached");
+    }
+
+    /**
+     * A same-named primary key is not converged when the requested index name
+     * still resolves to a different live unique index: the helper raises 42710
+     * and leaves that index unattached.
+     */
+    @Test
+    void addPrimaryKeyUsingIndexIfAbsentRejectsDifferentLiveIndex() {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT target_pkey PRIMARY KEY (id)");
+
+        assertSqlState("42710", () -> Routines.addPrimaryKeyUsingIndexIfAbsent(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, "target_pkey", "target_note_idx"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "target_pkey"));
+        assertTrue(indexExists(PUBLIC_SCHEMA, "target_note_idx"),
+                "the different live index must stay unattached");
+    }
+
+    /**
      * A unique index already backing another constraint is reported by name
      * rather than left for ADD CONSTRAINT's generic duplicate error.
      */

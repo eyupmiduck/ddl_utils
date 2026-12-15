@@ -397,9 +397,11 @@ attaches a pre-built unique index.
 
 Lock-aware wrapper over `ddl_utils_lib.add_primary_key_using_index_if_absent`;
 attaches the primary key when absent and no-ops when a same-named primary key
-already exists (the first attach renames the index to the constraint name). A
-same-named constraint of another kind, or an index already backing another
-constraint when creating, fails with `42710`.
+already exists and the requested index name no longer resolves (the first
+attach renames the index to the constraint name) or resolves to the
+constraint's backing index. A same-named constraint of another kind, a
+requested index name that resolves to a different live index, or an index
+already backing another constraint when creating, fails with `42710`.
 
 ###
 
@@ -1288,12 +1290,14 @@ RETURNS void
 ```
 
 `SECURITY INVOKER`. Attaches the primary key when absent and no-ops when a
-same-named primary key already exists; `USING INDEX` renames the index to the
-constraint name, so the index argument is only used when creating. An advisory
-lock keyed on the table and index serializes the check-and-attach. A same-named
-constraint of another kind, or an index that already backs another constraint
-when creating, raises `42710`; an invalid/partial index fails through
-`validate_unique_index_for_attach`.
+same-named primary key already exists and the requested index name no longer
+resolves or resolves to the constraint's backing index; `USING INDEX` renames
+the index to the constraint name, so the original index name is normally gone
+after the first attach. An advisory lock keyed on the table and index
+serializes the check-and-attach. A same-named constraint of another kind, a
+requested index name that resolves to a different live index, or an index that
+already backs another constraint when creating, raises `42710`; an
+invalid/partial index fails through `validate_unique_index_for_attach`.
 
 ###
 
@@ -1310,8 +1314,10 @@ RETURNS void
 
 `SECURITY INVOKER`. The unique-constraint equivalent of
 `add_primary_key_using_index_if_absent`; no-ops when a same-named unique
-constraint already exists and raises `42710` for a different kind or an index
-already backing another constraint when creating.
+constraint already exists and the requested index name no longer resolves or
+resolves to the constraint's backing index. It raises `42710` for a different
+kind, a requested index name that resolves to a different live index, or an
+index already backing another constraint when creating.
 
 ### `ddl_utils_lib.rename_table(i_schema_name, i_table_name, i_new_table_name, settings...)`
 

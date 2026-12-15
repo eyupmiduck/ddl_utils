@@ -290,6 +290,24 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Returns whether an index or partitioned index with this name exists in
+     * the schema.
+     *
+     * @param schema the schema name
+     * @param index  the index name
+     * @return {@code true} when the index exists
+     */
+    protected boolean indexExists(String schema, String index) {
+        return Boolean.TRUE.equals(dsl.fetchValue("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN ('i', 'I')
+                )
+                """, schema, index));
+    }
+
     /**
      * Skips the calling test when the server rejects disabling
      * {@code standard_conforming_strings} (PostgreSQL 19 raises 0A000 for

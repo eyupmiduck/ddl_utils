@@ -16,6 +16,7 @@ DECLARE
     l_relation            regclass;
     l_index               regclass;
     l_contype             text;
+    l_conindid            oid;
     l_existing_definition text;
     l_backing_constraint  text;
 BEGIN
@@ -43,8 +44,8 @@ BEGIN
     -- the constraint name, so the original index name is gone after the first
     -- attach; a same-named constraint of the expected kind is therefore
     -- treated as converged without re-resolving the index.
-    SELECT c.contype::text, pg_catalog.pg_get_constraintdef(c.oid)
-    INTO l_contype, l_existing_definition
+    SELECT c.contype::text, c.conindid, pg_catalog.pg_get_constraintdef(c.oid)
+    INTO l_contype, l_conindid, l_existing_definition
     FROM pg_catalog.pg_constraint AS c
     WHERE c.conrelid = l_relation
       AND c.conname = i_constraint_name;
@@ -54,6 +55,17 @@ BEGIN
             RAISE EXCEPTION
                 'ddl_utils_lib.add_primary_key_using_index_if_absent: constraint % already exists on %.% with a different definition (existing: %)',
                 i_constraint_name, i_schema_name, i_table_name, l_existing_definition
+                USING ERRCODE = '42710';
+        END IF;
+        -- A vanished original index name is the expected converged state; a
+        -- live index name resolving to a different index than the primary key's
+        -- backing index is a different request and fails with 42710.
+        l_index := pg_catalog.to_regclass(
+                pg_catalog.format('%I.%I', i_schema_name, i_index_name));
+        IF l_index IS NOT NULL AND l_index::oid <> l_conindid THEN
+            RAISE EXCEPTION
+                'ddl_utils_lib.add_primary_key_using_index_if_absent: constraint % already exists on %.% backed by a different index than %',
+                i_constraint_name, i_schema_name, i_table_name, i_index_name
                 USING ERRCODE = '42710';
         END IF;
         RETURN;
@@ -112,7 +124,8 @@ COMMENT ON FUNCTION ddl_utils_lib.add_primary_key_using_index_if_absent(
     ddl_utils.non_negative_integer
     ) IS
     'Attaches a pre-built unique index as the primary key when the constraint is '
-        'absent; a same-named primary key is a no-op because the first attach '
-        'renames the index to the constraint name. A same-named constraint of '
-        'another kind, or an index already backing another constraint, raises '
-        '42710 with the existing definition.';
+        'absent; a same-named primary key is a no-op when the requested index no '
+        'longer resolves (the first attach renames it to the constraint name) or '
+        'resolves to the constraint''s backing index. A same-named constraint of '
+        'another kind, a different live index, or an index already backing '
+        'another constraint, raises 42710 with the existing definition.';

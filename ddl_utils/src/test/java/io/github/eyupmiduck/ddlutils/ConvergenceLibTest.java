@@ -197,6 +197,41 @@ class ConvergenceLibTest extends PostgresTestBase {
     }
 
     /**
+     * The direct lib unique helper rejects a same-named unique constraint when
+     * the requested index name resolves to a different live index, leaving the
+     * existing constraint and index untouched.
+     */
+    @Test
+    void addUniqueConstraintUsingIndexIfAbsentRejectsDifferentLiveIndex() {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT target_note_uq UNIQUE (note)");
+
+        assertSqlState("42710", () -> Routines.addUniqueConstraintUsingIndexIfAbsent(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, "target_note_uq", "target_note_idx",
+                DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "target_note_uq"));
+        assertTrue(indexExists(PUBLIC_SCHEMA, "target_note_idx"));
+    }
+
+    /**
+     * The direct lib primary-key helper rejects a same-named primary key when
+     * the requested index name resolves to a different live index.
+     */
+    @Test
+    void addPrimaryKeyUsingIndexIfAbsentRejectsDifferentLiveIndex() {
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + TARGET + " (note)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT target_pkey PRIMARY KEY (id)");
+
+        assertSqlState("42710", () -> Routines.addPrimaryKeyUsingIndexIfAbsent(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, "target_pkey", "target_note_idx",
+                DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "target_pkey"));
+        assertTrue(indexExists(PUBLIC_SCHEMA, "target_note_idx"));
+    }
+
+    /**
      * The lib function names an index that already backs another constraint
      * instead of letting ADD CONSTRAINT fail generically.
      */
