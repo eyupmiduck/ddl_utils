@@ -29,7 +29,8 @@ Liquibase section.
 - `scripts/` is a git submodule of `eyupmiduck/workflow_library` (the shared
   build/dev shims: the custom PostgreSQL image, the local-DB scripts, the
   release script). Run `git submodule update --init` after cloning. Keep the
-  submodule commit and the reusable-workflow `uses:` SHA in step.
+  submodule commit and every reusable-workflow `uses:` SHA in step (they pin the
+  same workflow_library commit).
 - Root `pom.xml`: parent POM (`ddl-utils-parent`); all dependency and plugin
   versions are pinned here in `dependencyManagement` / `pluginManagement`.
 - `ddl_utils/`: the main module; base package
@@ -107,7 +108,8 @@ Liquibase section.
   replacement release instead. Do not delete the shared upgrade support or the
   `upgrade.current.version` property.
 - A release is a `v<version>` tag pushed to `main`. The `Release` workflow (`.github/workflows/release.yml`) derives the
-  version from the tag (`-Drevision=${tag#v}`), runs the full `verify` gate, deploys to GitHub
+  version from the tag (`-Drevision=${tag#v}`), runs the full `verify` gate on
+  the PostgreSQL 17–19 matrix, deploys the PostgreSQL 17 build to GitHub
   Packages, then creates the GitHub Release. Do not tag a commit that CI has
   not built green. Cut one with `scripts/cut-release.sh <version>`, which
   refuses anything but a clean, up-to-date `main` and a version newer than the

@@ -35,6 +35,8 @@ jobs:
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]'
       && github.event.pull_request.base.ref == 'main'
-    uses: eyupmiduck/workflow_library/.github/workflows/dependabot-automerge.yml@2499e14a4533396c8318abecaa35dd2477be1f41 # main, verified 2026-11-06
+    # Pinned to the workflow_library commit; bump the SHA deliberately when
+    # upgrading the library. Keep it in step with the scripts/ submodule.
+    uses: eyupmiduck/workflow_library/.github/workflows/dependabot-automerge.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
     with:
       grouped-only: true

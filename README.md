@@ -229,7 +229,7 @@ the Liquibase CLI at `db.changelog-master.xml`.
 ### Prerequisites
 
 - PostgreSQL 17, 18 or 19 (CI builds and tests all three, and 17 is the
-  default).
+  default; releases verify the full matrix and deploy the 17 build).
 - Liquibase 5.0.x on your `PATH` (it needs Java 17+). Liquibase 5 ships without
   database drivers, so add the PostgreSQL driver once:
 

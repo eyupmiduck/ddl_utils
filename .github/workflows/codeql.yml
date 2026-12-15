@@ -40,7 +40,7 @@ jobs:
       github.event_name != 'pull_request'
       || github.event.pull_request.head.repo.fork == false
     # Pinned to the workflow_library commit; bump the SHA deliberately when
-    # upgrading the library.
+    # upgrading the library. Keep it in step with the scripts/ submodule.
     #
     # build-mode: none extracts the database from source without compiling.
     # A full build would need Docker (Testcontainers-driven jOOQ codegen) and
@@ -50,7 +50,7 @@ jobs:
       contents: read
       actions: read
       security-events: write
-    uses: eyupmiduck/workflow_library/.github/workflows/codeql.yml@83d3de534b94b63f7876709f2e969621136caaf8 # main, verified 2026-11-06
+    uses: eyupmiduck/workflow_library/.github/workflows/codeql.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
     with:
       languages: java-kotlin
       build-mode: none
