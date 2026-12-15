@@ -18,11 +18,21 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.lock_foreign_key_tables(
 AS
 $$
 DECLARE
-    l_source_oid      oid;
-    l_referenced_oid  oid;
-    l_source_name     text;
-    l_referenced_name text;
-    l_self_mode       text;
+    l_source_oid        oid;
+    l_referenced_oid    oid;
+    l_source_name       text;
+    l_referenced_name   text;
+    l_self_mode         text;
+    l_first_name        text;
+    l_first_mode        text;
+    l_first_timeout     integer;
+    l_second_name       text;
+    l_second_mode       text;
+    l_second_timeout    integer;
+    l_combined_timeout  integer;
+    l_combined_sleep    integer;
+    l_combined_duration integer;
+    l_pair_statement    text;
 BEGIN
     -- PostgreSQL truncates an identifier to NAMEDATALEN - 1 bytes with only a
     -- NOTICE, so an over-long name could resolve to a different relation. Every
@@ -105,58 +115,62 @@ BEGIN
         AND l_source_oid < l_referenced_oid)
         OR ((l_source_oid IS NULL OR l_referenced_oid IS NULL)
             AND l_source_name <= l_referenced_name) THEN
-        PERFORM ddl_utils_lib.execute_with_lock_retry(
-                i_statement => pg_catalog.format('LOCK TABLE %s IN %s MODE',
-                                                 l_source_name,
-                                                 pg_catalog.upper(i_lock_mode)),
-                i_context => pg_catalog.format(
-                        'ddl_utils_lib.lock_foreign_key_tables: could not acquire %s on %s',
-                        pg_catalog.upper(i_lock_mode), l_source_name),
-                i_ddl_lock_timeout => i_ddl_lock_timeout,
-                i_sleep_time => i_sleep_time,
-                i_statement_duration => i_statement_duration
-                );
-        PERFORM ddl_utils_lib.execute_with_lock_retry(
-                i_statement => pg_catalog.format('LOCK TABLE %s IN %s MODE',
-                                                 l_referenced_name,
-                                                 pg_catalog.upper(i_referenced_lock_mode)),
-                i_context => pg_catalog.format(
-                        'ddl_utils_lib.lock_foreign_key_tables: could not acquire %s on %s',
-                        pg_catalog.upper(i_referenced_lock_mode), l_referenced_name),
-                i_ddl_lock_timeout => i_referenced_ddl_lock_timeout,
-                i_sleep_time => i_referenced_sleep_time,
-                i_statement_duration => i_referenced_statement_duration
-                );
+        l_first_name := l_source_name;
+        l_first_mode := pg_catalog.upper(i_lock_mode);
+        l_first_timeout := i_ddl_lock_timeout;
+        l_second_name := l_referenced_name;
+        l_second_mode := pg_catalog.upper(i_referenced_lock_mode);
+        l_second_timeout := i_referenced_ddl_lock_timeout;
     ELSE
-        PERFORM ddl_utils_lib.execute_with_lock_retry(
-                i_statement => pg_catalog.format('LOCK TABLE %s IN %s MODE',
-                                                 l_referenced_name,
-                                                 pg_catalog.upper(i_referenced_lock_mode)),
-                i_context => pg_catalog.format(
-                        'ddl_utils_lib.lock_foreign_key_tables: could not acquire %s on %s',
-                        pg_catalog.upper(i_referenced_lock_mode), l_referenced_name),
-                i_ddl_lock_timeout => i_referenced_ddl_lock_timeout,
-                i_sleep_time => i_referenced_sleep_time,
-                i_statement_duration => i_referenced_statement_duration
-                );
-        PERFORM ddl_utils_lib.execute_with_lock_retry(
-                i_statement => pg_catalog.format('LOCK TABLE %s IN %s MODE',
-                                                 l_source_name,
-                                                 pg_catalog.upper(i_lock_mode)),
-                i_context => pg_catalog.format(
-                        'ddl_utils_lib.lock_foreign_key_tables: could not acquire %s on %s',
-                        pg_catalog.upper(i_lock_mode), l_source_name),
-                i_ddl_lock_timeout => i_ddl_lock_timeout,
-                i_sleep_time => i_sleep_time,
-                i_statement_duration => i_statement_duration
-                );
+        l_first_name := l_referenced_name;
+        l_first_mode := pg_catalog.upper(i_referenced_lock_mode);
+        l_first_timeout := i_referenced_ddl_lock_timeout;
+        l_second_name := l_source_name;
+        l_second_mode := pg_catalog.upper(i_lock_mode);
+        l_second_timeout := i_ddl_lock_timeout;
     END IF;
+
+    -- Both LOCK TABLEs run in one execute_with_lock_retry attempt, inside its
+    -- exception subtransaction. Setting lock_timeout per table just before its
+    -- own LOCK keeps each table's timeout, while a timeout on the second LOCK
+    -- rolls the whole attempt back and releases the first lock before the
+    -- sleep: the already-locked table does not stay blocked for the other
+    -- table's full retry budget. The attempt is charged against the stricter
+    -- (smaller) of the two retry budgets and sleeps, so neither table's
+    -- settings are exceeded and the tighter table's deadline is honoured.
+    l_combined_timeout := LEAST(i_ddl_lock_timeout, i_referenced_ddl_lock_timeout);
+    l_combined_sleep := LEAST(i_sleep_time, i_referenced_sleep_time);
+    l_combined_duration := LEAST(i_statement_duration, i_referenced_statement_duration);
+
+    l_pair_statement := pg_catalog.format(
+            'SET LOCAL lock_timeout = %L; LOCK TABLE %s IN %s MODE; '
+                'SET LOCAL lock_timeout = %L; LOCK TABLE %s IN %s MODE',
+            pg_catalog.format('%sms', l_first_timeout),
+            l_first_name,
+            l_first_mode,
+            pg_catalog.format('%sms', l_second_timeout),
+            l_second_name,
+            l_second_mode
+                        );
+
+    PERFORM ddl_utils_lib.execute_with_lock_retry(
+            i_statement => l_pair_statement,
+            i_context => pg_catalog.format(
+                    'ddl_utils_lib.lock_foreign_key_tables: could not acquire locks on %s and %s',
+                    l_source_name, l_referenced_name),
+            i_ddl_lock_timeout => l_combined_timeout,
+            i_sleep_time => l_combined_sleep,
+            i_statement_duration => l_combined_duration
+            );
 END;
 $$;
 
 COMMENT ON FUNCTION ddl_utils_lib.lock_foreign_key_tables IS
     'Pre-locks the referencing and referenced tables of a foreign key with each '
-        'table''s own lock settings, in OID order so reciprocal calls cannot '
-        'deadlock. ADD FOREIGN KEY uses SHARE ROW EXCLUSIVE on both; VALIDATE '
-        'CONSTRAINT uses SHARE UPDATE EXCLUSIVE on the source and SHARE ROW '
-        'EXCLUSIVE on the referenced table. A self-referencing key locks once.';
+        'table''s own lock_timeout and retry settings, in OID order so reciprocal '
+        'calls cannot deadlock. Both table locks are taken atomically inside one '
+        'retry attempt: a timeout on the second lock releases the first before the '
+        'sleep, and the attempts use the stricter (smallest) retry budget and '
+        'sleep from the two tables. ADD FOREIGN KEY uses SHARE ROW EXCLUSIVE on '
+        'both; VALIDATE CONSTRAINT uses SHARE UPDATE EXCLUSIVE on the source and '
+        'SHARE ROW EXCLUSIVE on the referenced table. A self-referencing key locks once.';

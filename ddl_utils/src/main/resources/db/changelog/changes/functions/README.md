@@ -1044,13 +1044,20 @@ RETURNS void
 ```
 
 `SECURITY INVOKER`. Pre-locks a foreign key's referencing and referenced tables
-with each table's own settings, in OID order so reciprocal calls cannot
-deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE` for both modes;
-`VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the source and `SHARE
-ROW EXCLUSIVE` for the referenced table. A self-referencing key locks once.
-Each `LOCK TABLE` goes through `execute_with_lock_retry`, so a contended table
-raises `55P03` after its own budget. Missing relations are reported by `LOCK
-TABLE` with PostgreSQL's native `3F000`/`42P01`; over-long identifiers are
+with each table's own `lock_timeout` and retry settings, in OID order so
+reciprocal calls cannot deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE`
+for both modes; `VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the
+source and `SHARE ROW EXCLUSIVE` for the referenced table. A self-referencing
+key locks once.
+
+Both `LOCK TABLE`s run inside one `execute_with_lock_retry` attempt (its
+exception subtransaction), with each table's `lock_timeout` set immediately
+before its own `LOCK`. A timeout on the second lock rolls back the whole attempt
+and releases the first lock before the sleep, so the already-locked table is not
+held while the second table's retry budget runs down. Attempts use the stricter
+(smallest) `statement_duration` and `sleep_time` from the two tables and report
+both relation names in the `55P03` error. Missing relations are reported by
+`LOCK TABLE` with PostgreSQL's native `3F000`/`42P01`; over-long identifiers are
 rejected with `22023`.
 
 ###

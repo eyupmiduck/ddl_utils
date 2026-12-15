@@ -161,8 +161,10 @@ The helpers cover:
   `add_primary_key_using_index_if_absent` and
   `add_unique_constraint_using_index_if_absent`. `add_foreign_key` takes
   `SHARE ROW EXCLUSIVE` on both the referencing and referenced tables, so it
-  resolves and honours both tables' settings and pre-locks both in a
-  deterministic order. The scan step is `ddl_utils_lib.validate_constraint`
+  resolves and honours both tables' settings and pre-locks both atomically in a
+  deterministic OID order: a timeout on the second table releases the first
+  before the retry sleep rather than holding it through the other table's
+  budget. The scan step is `ddl_utils_lib.validate_constraint`
   (`SHARE UPDATE EXCLUSIVE` on the source table; for a foreign key it also
   takes `SHARE ROW EXCLUSIVE` on the referenced table, which `ensure_foreign_key`
   pre-locks with that table's settings). It has no lock-aware wrapper and is
