@@ -10,10 +10,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verifies that the default-privileges parity rollback restores the
- * database-wide PUBLIC EXECUTE/USAGE defaults that {@code 999-grant-privileges}
- * revoked. The released 999 rollback cannot restore those defaults, so this
- * changeset's rollback does it before 999's rollback in reverse order.
+ * Verifies that the default-privileges rollback restores the database-wide
+ * PUBLIC EXECUTE/USAGE defaults that {@code 008-restrict-default-privileges}
+ * and {@code 999-grant-privileges} revoked. The 008 rollback runs after 999's
+ * frozen rollback in reverse order, making the net rollback symmetric.
  */
 class DefaultPrivilegesRollbackTest extends PostgresTestBase {
 
@@ -60,7 +60,7 @@ class DefaultPrivilegesRollbackTest extends PostgresTestBase {
 
     private void applyRollback() throws Exception {
         executeAsOwner(TestResources.read(
-                "db/changelog/changes/rollback/999-default-privileges-parity-rollback.sql"));
+                "db/changelog/changes/rollback/008-restrict-default-privileges-rollback.sql"));
     }
 
     private void createProbe(String function, String type) throws Exception {

@@ -1,0 +1,3 @@
+-- Restore the database-wide default PUBLIC privileges revoked by 008.
+ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON ROUTINES TO public;
+ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO public;
