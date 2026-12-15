@@ -243,7 +243,9 @@ for every signature and purpose.
   whether the table, schema or database supplied them, and health warnings for
   the zero/overshoot combinations (including `ddl_lock_timeout` below
   `deadlock_timeout`).
-- `ddl_utils.lock_settings_warnings(...)` returns those warnings directly.
+- `ddl_utils.lock_settings_warnings(...)` returns those warnings directly,
+  including a warning for a `ddl_lock_timeout` above 2000 ms (the settings
+  tables only enforce `>= 0`, so a warning does not reject the value).
 - `ddl_utils.prune_orphaned_lock_settings(dry_run => true, include_missing_schemas => false)`
   reports candidates by default and deletes only when `dry_run => false`.
   Missing-schema rows are kept unless `include_missing_schemas => true`.

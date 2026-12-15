@@ -39,6 +39,21 @@ class LockSettingsWarningsTest extends PostgresTestBase {
     }
 
     /**
+     * A large ddl_lock_timeout is flagged even though the settings remain
+     * accepted; a value at or below 2000 ms is not flagged by that warning.
+     */
+    @Test
+    void warnsWhenLockTimeoutIsLarge() {
+        String large = warnings(30000, 1000, 30000);
+        assertTrue(large.contains("exceeds 2000 ms"),
+                () -> "expected a large-timeout warning: " + large);
+
+        String small = warnings(100, 1000, 30000);
+        assertEquals(false, small.contains("exceeds 2000 ms"),
+                () -> "a 100 ms timeout must not trigger the large-timeout warning: " + small);
+    }
+
+    /**
      * Each zero/degenerate combination adds a specific warning.
      */
     @Test

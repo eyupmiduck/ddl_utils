@@ -201,7 +201,10 @@ overshooting timings (disabled lock timeout, busy-wait, no retry, timeout larger
 than the retry budget). It also warns when a non-zero `ddl_lock_timeout` is
 below the server's current `deadlock_timeout` (read from `pg_settings`): such
 attempts time out before PostgreSQL's deadlock check or autovacuum cancellation
-can run. Zero values remain valid; the function never rejects them.
+can run. It also warns when `ddl_lock_timeout` exceeds 2000 ms, because a
+queued `ACCESS EXCLUSIVE` can block the table for up to that long on every
+attempt. Settings still have no upper CHECK bound; the function never rejects
+them. Zero values remain valid.
 
 ### `ddl_utils.explain_lock_settings(i_schema_name, i_table_name)`
 

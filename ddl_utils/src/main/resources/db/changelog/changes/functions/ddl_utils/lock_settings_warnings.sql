@@ -33,7 +33,10 @@ SELECT pg_catalog.array_remove(
                            AND i_ddl_lock_timeout < (SELECT value FROM deadlock_ms)
                            THEN pg_catalog.format(
                                'ddl_lock_timeout (%s ms) is below deadlock_timeout (%s ms); lock attempts time out before deadlock detection or autovacuum cancellation can run',
-                               i_ddl_lock_timeout, (SELECT value FROM deadlock_ms)) END
+                               i_ddl_lock_timeout, (SELECT value FROM deadlock_ms)) END,
+                   CASE
+                       WHEN i_ddl_lock_timeout > 2000
+                           THEN 'ddl_lock_timeout exceeds 2000 ms; a queued ACCESS EXCLUSIVE can block the table for that long on every attempt' END
                    ]::text[],
                NULL::text);
 $$;
@@ -46,6 +49,7 @@ COMMENT ON FUNCTION ddl_utils.lock_settings_warnings(
     'Returns human-readable warnings for a set of lock timings, including a '
         'warning when a non-zero ddl_lock_timeout is below the current '
         'deadlock_timeout (which prevents deadlock detection and autovacuum '
-        'cancellation from running during lock attempts). Zero values keep their '
-        'documented meanings; the warnings only explain the consequences and '
-        'never reject the settings.';
+        'cancellation from running during lock attempts) and when it exceeds '
+        '2000 ms (a queued ACCESS EXCLUSIVE can block the table for that long on '
+        'every attempt). Zero values keep their documented meanings; the '
+        'warnings only explain the consequences and never reject the settings.';
