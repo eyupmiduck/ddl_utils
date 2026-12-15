@@ -24,5 +24,11 @@ BEGIN
 END;
 $$;
 
+-- SECURITY DEFINER: PUBLIC must not be able to execute this routine.
+REVOKE EXECUTE ON FUNCTION ddl_utils.clear_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text
+    ) FROM public;
+
 COMMENT ON FUNCTION ddl_utils.clear_table_lock_settings IS
     'Deletes the lock settings for a table; a no-op when there are none.';

@@ -29,5 +29,14 @@ BEGIN
 END;
 $$;
 
+-- SECURITY DEFINER: PUBLIC must not be able to execute this routine.
+REVOKE EXECUTE ON FUNCTION ddl_utils.set_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer
+    ) FROM public;
+
 COMMENT ON FUNCTION ddl_utils.set_table_lock_settings IS
     'Upserts the lock settings for a table.';

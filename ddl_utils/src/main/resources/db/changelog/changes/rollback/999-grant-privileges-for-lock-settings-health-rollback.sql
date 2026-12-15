@@ -1,4 +1,7 @@
--- Rollback of the lock-settings health grants.
+-- Rollback of the lock-settings health grants. The PUBLIC EXECUTE restored for
+-- the invoker helpers below is not restored for
+-- prune_orphaned_lock_settings, because it is SECURITY DEFINER and must stay
+-- revoked from PUBLIC.
 REVOKE SELECT ON ddl_utils.lock_settings_orphans FROM ddl_utils_caller;
 
 REVOKE EXECUTE ON FUNCTION ddl_utils.lock_settings_warnings(
@@ -25,7 +28,3 @@ REVOKE EXECUTE ON FUNCTION ddl_utils.prune_orphaned_lock_settings(
     ddl_utils.non_null_boolean,
     ddl_utils.non_null_boolean
     ) FROM ddl_utils_caller;
-GRANT EXECUTE ON FUNCTION ddl_utils.prune_orphaned_lock_settings(
-    ddl_utils.non_null_boolean,
-    ddl_utils.non_null_boolean
-    ) TO public;

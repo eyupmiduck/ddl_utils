@@ -79,6 +79,12 @@ BEGIN
 END;
 $$;
 
+-- SECURITY DEFINER: PUBLIC must not be able to execute this routine.
+REVOKE EXECUTE ON FUNCTION ddl_utils.prune_orphaned_lock_settings(
+    ddl_utils.non_null_boolean,
+    ddl_utils.non_null_boolean
+    ) FROM public;
+
 COMMENT ON FUNCTION ddl_utils.prune_orphaned_lock_settings(
     ddl_utils.non_null_boolean,
     ddl_utils.non_null_boolean

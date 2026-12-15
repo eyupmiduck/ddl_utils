@@ -9,11 +9,12 @@
          schema work. Routine, procedure and trigger changesets use runOnChange
          and their object files are edited in place. -->
 
-    <!-- No-op forward; its frozen rollback restores the database-wide default
-         PUBLIC privileges that 999-grant-privileges revoked. It runs before
-         008-restrict-default-privileges so the step-wise rollback sees its
-         baseline state; 008's rollback restores the same defaults after 999's
-         rollback in reverse order. -->
+    <!-- No-op forward and no-op rollback. The database-wide default PUBLIC
+         privileges revoked by 999-grant-privileges are restored by
+         008-restrict-default-privileges's rollback, which runs after 999's
+         rollback in reverse order. The rollback must not grant global defaults
+         unconditionally because it could widen privileges a sibling changelog
+         (for example dml_utils) revoked for the migration role. -->
     <changeSet id="999-default-privileges-parity" author="lee.horner" dbms="postgresql">
         <sqlFile path="sql_changes/999-default-privileges-parity.sql" relativeToChangelogFile="true"/>
         <rollback>

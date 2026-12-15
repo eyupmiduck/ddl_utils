@@ -1,4 +1,9 @@
--- Restore the default PUBLIC privileges that the forward 999 grant changeset
--- removed. This runs before 999's rollback in Liquibase's reverse order.
-ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON ROUTINES TO public;
-ALTER DEFAULT PRIVILEGES GRANT USAGE ON TYPES TO public;
+-- No-op rollback. Earlier versions unconditionally ran
+-- ALTER DEFAULT PRIVILEGES GRANT ... TO public here, which could widen
+-- defaults that a sibling changelog (for example dml_utils) had revoked for the
+-- migration role.
+--
+-- Restoring the global PUBLIC EXECUTE/USAGE defaults is owned by
+-- 008-restrict-default-privileges-rollback.sql, which runs after 999's
+-- rollback in reverse order and is paired with the forward 008 revoke. This
+-- rollback assumes that pair restores the prior default-privilege state.
