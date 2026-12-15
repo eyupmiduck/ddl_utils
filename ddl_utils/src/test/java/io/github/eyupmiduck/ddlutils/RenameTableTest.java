@@ -23,6 +23,7 @@ class RenameTableTest extends PostgresTestBase {
 
     private static final String TARGET = "rename_table_target";
     private static final String NEW_NAME = "rename_table_renamed";
+    private static final String SWAP_NEW = "rename_table_swap_new";
     private static final String NAME_AT_LIMIT = "n".repeat(63);
 
     @BeforeEach
@@ -34,9 +35,11 @@ class RenameTableTest extends PostgresTestBase {
     void cleanUp() {
         clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
         clearTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
+        clearTableLockSettings(PUBLIC_SCHEMA, SWAP_NEW);
         clearTableLockSettings(PUBLIC_SCHEMA, NAME_AT_LIMIT);
         dropTestTable(TARGET);
         dropTestTable(NEW_NAME);
+        dropTestTable(SWAP_NEW);
         dropTestTable(NAME_AT_LIMIT);
     }
 
@@ -118,6 +121,34 @@ class RenameTableTest extends PostgresTestBase {
         Record settings = getTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
         assertNotNull(settings);
         assertLockSettings(settings, 100, 200, 300);
+    }
+
+    /**
+     * A rename-swap moves the tuned settings with the retired table name:
+     * after orders -> orders_old and orders_new -> orders, the live orders name
+     * falls back to the database defaults while orders_old keeps the override.
+     * This pins the documented behaviour (the settings are keyed by name).
+     */
+    @Test
+    void renameSwapLeavesTheLiveNameOnDatabaseDefaults() {
+        createTestTable(SWAP_NEW, "id int");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 10, 20, 30);
+
+        io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, NEW_NAME);
+        io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                dsl.configuration(), PUBLIC_SCHEMA, SWAP_NEW, TARGET);
+
+        assertTrue(tableExists(TARGET));
+        assertTrue(tableExists(NEW_NAME));
+        assertNull(getTableLockSettings(PUBLIC_SCHEMA, TARGET),
+                "the live name must not inherit the retired table's override");
+        Record retired = getTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
+        assertNotNull(retired);
+        assertLockSettings(retired, 10, 20, 30);
+        Record explained = dsl.fetchOne(
+                "SELECT source FROM ddl_utils.explain_lock_settings(?, ?)", PUBLIC_SCHEMA, TARGET);
+        assertEquals("database", explained.get("source", String.class));
     }
 
     /**

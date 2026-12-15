@@ -417,6 +417,13 @@ lock-settings row to the new name. The move runs under the table's
 within that timeout and rolls the rename back instead of holding `ACCESS
 EXCLUSIVE` while waiting without bound.
 
+The settings row is keyed by the literal table name and travels with the
+renamed table. In a rename-swap (for example `orders` -> `orders_old`, then
+`orders_new` -> `orders`), the tuned override ends up on the retired name and
+the live `orders` name falls back to the schema/database defaults; re-apply the
+override to the live name after a swap, or avoid the swap and create the new
+table under a fresh name first.
+
 `ddl_utils.add_check_constraint`, `add_foreign_key`, `drop_constraint`,
 `rename_constraint`, `add_primary_key_using_index`,
 `add_unique_constraint_using_index` and `rename_table` are lock-aware wrappers

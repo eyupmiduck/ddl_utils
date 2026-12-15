@@ -172,7 +172,9 @@ The helpers cover:
   takes `ROW SHARE` on the referenced table, which does not block DML, and
   `ensure_foreign_key` pre-locks it with that table's settings). It has no
   lock-aware wrapper and is used by the procedures.
-- **Tables**: `rename_table`.
+- **Tables**: `rename_table`. Table lock settings are keyed by the literal
+  table name and move with the renamed table; in a rename-swap the override
+  follows the retired name, so re-apply it to the live name after a swap.
 
 `ALTER COLUMN TYPE`, `SET LOGGED`, `SET TABLESPACE` and the other rewriting
 operations are deliberately not offered. A function must make a single
