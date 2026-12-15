@@ -111,6 +111,34 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the target.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long tableOid = relationOid(PUBLIC_SCHEMA + "." + target());
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureCheckConstraint(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, target(), "positive", "value > 0"));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation = ? AND locktype = 'relation'
+                    )
+                    """, pid, tableOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on the target");
+            transaction.rollback();
+        }
+    }
+
+    /**
      * A view is not a table; the relation-kind guard rejects it before any DDL.
      */
     @Test

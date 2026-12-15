@@ -2,6 +2,7 @@ package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
@@ -463,6 +464,34 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
 
         assertSqlState("23502", () -> dsl.execute(
                 "INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)"));
+    }
+
+    /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the target.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long tableOid = relationOid(PUBLIC_SCHEMA + "." + target());
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureNotNull(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, target(), "note"));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation = ? AND locktype = 'relation'
+                    )
+                    """, pid, tableOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on the target");
+            transaction.rollback();
+        }
     }
 
     /**

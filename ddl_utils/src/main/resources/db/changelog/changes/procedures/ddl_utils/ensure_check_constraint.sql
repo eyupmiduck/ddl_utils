@@ -14,6 +14,10 @@ DECLARE
     l_constraint_oid oid;
     l_convalidated   boolean;
 BEGIN
+    -- Fail immediately, before any lock or advisory lock, when called inside an
+    -- explicit transaction block (2D000). In the supported autocommit CALL this
+    -- is a harmless commit boundary for the implicit transaction.
+    COMMIT;
     -- PostgreSQL truncates an identifier to NAMEDATALEN - 1 bytes with only a
     -- NOTICE. The catalog guards below compare conname with the untruncated
     -- argument, so an over-long name would be added under a truncated name,

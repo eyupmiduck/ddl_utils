@@ -97,8 +97,11 @@ Findings that the pattern rests on:
 ## Caller contract
 
 Because a procedure commits, it must run in **autocommit**. Calling it inside a
-client-side transaction block fails with `invalid transaction termination`.
-From JDBC/jOOQ that means autocommit on (the tests do this).
+client-side transaction block fails with `invalid transaction termination`
+(`2D000`). Each procedure begins with `COMMIT;` before any lock or advisory
+lock, so a misuse fails immediately holding no relation lock; in the supported
+autocommit `CALL` that first commit is a harmless boundary. From JDBC/jOOQ that
+means autocommit on (the tests do this).
 
 ## External DDL between steps
 

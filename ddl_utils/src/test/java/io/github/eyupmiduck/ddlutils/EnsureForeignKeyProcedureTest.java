@@ -203,6 +203,36 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the source or referenced table.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long sourceOid = relationOid(PUBLIC_SCHEMA + "." + TARGET);
+        long referencedOid = relationOid(PUBLIC_SCHEMA + "." + REFERENCED);
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureForeignKey(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, TARGET, "fk_parent", new String[]{"parent_id"},
+                            PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation IN (?, ?) AND locktype = 'relation'
+                    )
+                    """, pid, sourceOid, referencedOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on either table");
+            transaction.rollback();
+        }
+    }
+
+    /**
      * The created foreign key has the requested source/referenced tables and
      * column mapping and the PostgreSQL-default referential actions and
      * deferrability, not just any constraint named {@code fk_parent}. The

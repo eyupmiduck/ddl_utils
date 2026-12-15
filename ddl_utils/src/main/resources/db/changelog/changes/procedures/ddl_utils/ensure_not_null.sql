@@ -16,6 +16,10 @@ DECLARE
     l_constraint_name  text;
     l_relation         regclass;
 BEGIN
+    -- Fail immediately, before any lock or advisory lock, when called inside an
+    -- explicit transaction block (2D000). In the supported autocommit CALL this
+    -- is a harmless commit boundary for the implicit transaction.
+    COMMIT;
     -- PostgreSQL truncates an over-long identifier with only a NOTICE, so each
     -- name is checked before any catalog lookup or DDL: an over-long table name
     -- could otherwise resolve to a different relation through regclass.
