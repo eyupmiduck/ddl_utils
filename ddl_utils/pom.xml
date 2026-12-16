@@ -260,11 +260,17 @@
             <!-- Pass the PostgreSQL image and the current version to tests so
                  they use the same version as jOOQ codegen. BaselineUpgradeTest
                  uses upgrade.current.version to resolve the latest published
-                 release below the current revision. -->
+                 release below the current revision. Test classes run in reused
+                 JVM forks (test.forkCount): each fork starts its own PostgreSQL
+                 container and template database once, then clones a private
+                 database per test class as before, so classes in a fork stay
+                 isolated while classes across forks run in parallel. -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
+                    <forkCount>${test.forkCount}</forkCount>
+                    <reuseForks>true</reuseForks>
                     <systemPropertyVariables>
                         <postgres.image>${postgres.image}</postgres.image>
                         <upgrade.current.version>${revision}</upgrade.current.version>
