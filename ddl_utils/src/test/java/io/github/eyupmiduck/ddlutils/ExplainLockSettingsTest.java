@@ -17,6 +17,10 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     private static final String TABLE = "explain_lock_target";
     private static final String MISSING_TABLE = "explain_lock_missing";
 
+    private static String warnings(ExplainLockSettingsRecord row) {
+        return String.join("|", row.getWarnings());
+    }
+
     @AfterEach
     void cleanUp() {
         clearTableLockSettings(PUBLIC_SCHEMA, TABLE);
@@ -89,9 +93,5 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     private ExplainLockSettingsRecord explain(String table) {
         var rows = Routines.explainLockSettings(dsl.configuration(), PUBLIC_SCHEMA, table);
         return rows.isEmpty() ? null : rows.getFirst();
-    }
-
-    private static String warnings(ExplainLockSettingsRecord row) {
-        return String.join("|", row.getWarnings());
     }
 }
