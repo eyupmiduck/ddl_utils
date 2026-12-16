@@ -10,6 +10,7 @@ import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.function.Executable;
 
 import java.sql.Connection;
@@ -17,6 +18,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -38,7 +40,14 @@ import static org.junit.jupiter.api.Assertions.*;
  * the production changelog and clones a private database per test class as the
  * {@code ddl_utils_test} role. The custom image's init script creates the
  * roles and installs {@code plpgsql_check}.
+ *
+ * <p>Each concrete test method has a 60-second timeout so a stuck lock test
+ * fails instead of hanging CI. The timeout is deliberately on this class
+ * rather than configured globally: lifecycle setup (container startup,
+ * template database migration and the per-class clone) and the upgrade test
+ * are not interrupted mid-DDL or mid-download on a slow runner.
  */
+@Timeout(60)
 abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.testing.PostgresTestBase {
 
     /**
@@ -170,7 +179,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         StringBuilder name = new StringBuilder();
         for (String word : mode.trim().split("\\s+")) {
             name.append(Character.toUpperCase(word.charAt(0)))
-                    .append(word.substring(1).toLowerCase());
+                    .append(word.substring(1).toLowerCase(Locale.ROOT));
         }
         return name.append("Lock").toString();
     }
@@ -190,12 +199,14 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @param statementDuration the retry budget in ms
      * @param maxMillis         the maximum elapsed time allowed
      * @param call              the call expected to give up
+     * @return the failure raised by the call
      * @throws SQLException         if the competing connection cannot be opened
      * @throws InterruptedException if waiting for the lock is interrupted
      */
-    protected void assertGivesUpWithLockSettings(String table, String mode,
-                                                 int lockTimeout, int sleepTime, int statementDuration,
-                                                 long maxMillis, Executable call)
+    protected DataAccessException assertGivesUpWithLockSettings(String table, String mode,
+                                                                int lockTimeout, int sleepTime,
+                                                                int statementDuration,
+                                                                long maxMillis, Executable call)
             throws SQLException, InterruptedException {
         try (Connection other = openTestConnection()) {
             int holderPid = holdTableLock(other, table, mode);
@@ -222,18 +233,27 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                     () -> "the error should report the attempts, elapsed time and budget: " + message);
 
             int attempts = Integer.parseInt(matcher.group(1));
-            int calculatedExpectedAttempts = 1;
-            while (calculatedExpectedAttempts * (long) lockTimeout
-                    + (calculatedExpectedAttempts - 1L) * sleepTime < statementDuration) {
-                calculatedExpectedAttempts++;
+            long step = (long) lockTimeout + sleepTime;
+            if (step == 0 && statementDuration > 0) {
+                throw new IllegalArgumentException(
+                        "lockTimeout and sleepTime cannot both be 0 with a positive statementDuration; "
+                                + "the attempt count would never terminate");
             }
-            final int expectedAttempts = calculatedExpectedAttempts;
+            final int expectedAttempts;
+            if (step == 0) {
+                expectedAttempts = 1;
+            } else {
+                long required = (long) statementDuration + sleepTime;
+                long calculated = (required + step - 1) / step;
+                expectedAttempts = (int) Math.max(1L, Math.min(calculated, Integer.MAX_VALUE));
+            }
             final int minimumAttempts = Math.max(1, expectedAttempts - 1);
             assertTrue(attempts >= minimumAttempts && attempts <= expectedAttempts,
                     () -> "attempt count " + attempts + " is outside the expected range "
                             + minimumAttempts + ".." + expectedAttempts
                             + " for timeout=" + lockTimeout + " ms, sleep=" + sleepTime
                             + " ms, budget=" + statementDuration + " ms: " + message);
+            return failure;
         }
     }
 
@@ -319,13 +339,15 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
         try (Connection connection = openTestConnection()) {
             connection.setAutoCommit(false);
             try (Statement statement = connection.createStatement()) {
-                statement.execute("SET LOCAL standard_conforming_strings = off");
-                supported = true;
-            } catch (SQLException ignored) {
-                // A server that removed non-standard string literals rejects the SET.
+                try {
+                    statement.execute("SET LOCAL standard_conforming_strings = off");
+                    supported = true;
+                } catch (SQLException ignored) {
+                    // A server that removed non-standard string literals rejects the SET.
+                }
             }
-        } catch (SQLException ignored) {
-            // Opening the probe connection failed; treat as unsupported and skip.
+        } catch (SQLException e) {
+            fail("failed to probe standard_conforming_strings support", e);
         }
         Assumptions.assumeTrue(supported,
                 "standard_conforming_strings=off is not supported by this server");

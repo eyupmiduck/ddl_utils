@@ -32,6 +32,8 @@ jobs:
     # The reusable maven.yml takes one PostgreSQL version per matrix entry, so
     # the release gate runs the full supported matrix explicitly. The release
     # job below deploys the PostgreSQL 17 build only after this passes.
+    # Keep java-version, postgres-versions and maven-command in step with the
+    # build job in .github/workflows/maven.yml; this job mirrors that gate.
     # Pinned to the workflow_library commit; bump the SHA deliberately when
     # upgrading the library. Keep it in step with the scripts/ submodule.
     permissions:
@@ -42,7 +44,7 @@ jobs:
       java-version: "25"
       postgres-versions: '["postgres:17-alpine","postgres:18-alpine","postgres:19-alpine"]'
       project: ddl_utils
-      maven-command: timeout 45m ./mvnw --batch-mode clean verify
+      maven-command: timeout -k 60s 45m ./mvnw --batch-mode clean verify
 
   release:
     needs: verify

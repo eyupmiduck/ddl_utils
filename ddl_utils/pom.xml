@@ -268,10 +268,6 @@
                     <systemPropertyVariables>
                         <postgres.image>${postgres.image}</postgres.image>
                         <upgrade.current.version>${revision}</upgrade.current.version>
-                        <!-- Fail a stuck lock/concurrency test instead of
-                             hanging CI until the job limit. -->
-                        <junit.jupiter.execution.timeout.default>60s</junit.jupiter.execution.timeout.default>
-                        <junit.jupiter.execution.timeout.mode>enabled</junit.jupiter.execution.timeout.mode>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>

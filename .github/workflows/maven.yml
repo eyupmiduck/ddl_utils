@@ -24,7 +24,7 @@ jobs:
       java-version: "25"
       postgres-versions: '["postgres:17-alpine","postgres:18-alpine","postgres:19-alpine"]'
       project: ddl_utils
-      maven-command: timeout 45m ./mvnw --batch-mode clean verify
+      maven-command: timeout -k 60s 45m ./mvnw --batch-mode clean verify
 
   mvnw:
     # Covers the wrapper's install paths a normal build never reaches: the
