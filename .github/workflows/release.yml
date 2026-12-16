@@ -39,12 +39,15 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: eyupmiduck/workflow_library/.github/workflows/maven.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
+    uses: eyupmiduck/workflow_library/.github/workflows/maven.yml@4024b26859149a01d211a94e814c69f0f5c73558 # main, verified 2026-12-16
     with:
       java-version: "25"
       postgres-versions: '["postgres:17-alpine","postgres:18-alpine","postgres:19-alpine"]'
       project: ddl_utils
       maven-command: timeout -k 60s 45m ./mvnw --batch-mode clean verify
+    secrets:
+      dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
   release:
     needs: verify
@@ -54,7 +57,7 @@ jobs:
       contents: write
       packages: write
       pull-requests: write
-    uses: eyupmiduck/workflow_library/.github/workflows/maven-release.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
+    uses: eyupmiduck/workflow_library/.github/workflows/maven-release.yml@4024b26859149a01d211a94e814c69f0f5c73558 # main, verified 2026-12-16
     with:
       java-version: "25"
       # maven-release.yml builds and deploys one PostgreSQL version; the verify
@@ -77,3 +80,5 @@ jobs:
     # job and re-pinning is a follow-up in workflow_library.
     secrets:
       release-token: ${{ secrets.RELEASE_TOKEN }}
+      dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}

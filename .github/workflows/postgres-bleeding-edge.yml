@@ -20,7 +20,10 @@ jobs:
   sweep:
     # Pinned to the workflow_library commit; bump the SHA deliberately when
     # upgrading the library. Keep it in step with the scripts/ submodule.
-    uses: eyupmiduck/workflow_library/.github/workflows/postgres-bleeding-edge.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
+    uses: eyupmiduck/workflow_library/.github/workflows/postgres-bleeding-edge.yml@4024b26859149a01d211a94e814c69f0f5c73558 # main, verified 2026-12-16
     with:
       project: ddl_utils
       maven-command: timeout -k 60s 60m ./mvnw --batch-mode --no-transfer-progress clean verify
+    secrets:
+      dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+      dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
