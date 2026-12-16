@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.records.ExplainLockSettingsRecord;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.DSLContext;
 import org.jooq.Record;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 
+import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.TableLockSettings.TABLE_LOCK_SETTINGS;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -146,9 +148,11 @@ class RenameTableTest extends PostgresTestBase {
         Record retired = getTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
         assertNotNull(retired);
         assertLockSettings(retired, 10, 20, 30);
-        Record explained = dsl.fetchOne(
-                "SELECT source FROM ddl_utils.explain_lock_settings(?, ?)", PUBLIC_SCHEMA, TARGET);
-        assertEquals("database", explained.get("source", String.class));
+        ExplainLockSettingsRecord explained =
+                io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines
+                        .explainLockSettings(dsl.configuration(), PUBLIC_SCHEMA, TARGET)
+                        .getFirst();
+        assertEquals("database", explained.getSource());
     }
 
     /**
@@ -162,10 +166,13 @@ class RenameTableTest extends PostgresTestBase {
         setTableLockSettings(PUBLIC_SCHEMA, TARGET, 150, 40, 5000);
         try (Connection locker = openOwnerConnection()) {
             locker.setAutoCommit(false);
-            DSL.using(locker, SQLDialect.POSTGRES).execute(
-                    "UPDATE ddl_utils.table_lock_settings SET ddl_lock_timeout = ddl_lock_timeout "
-                            + "WHERE schema_name = ? AND table_name = ?",
-                    PUBLIC_SCHEMA, TARGET);
+            DSL.using(locker, SQLDialect.POSTGRES)
+                    .update(TABLE_LOCK_SETTINGS)
+                    .set(TABLE_LOCK_SETTINGS.DDL_LOCK_TIMEOUT,
+                            TABLE_LOCK_SETTINGS.DDL_LOCK_TIMEOUT)
+                    .where(TABLE_LOCK_SETTINGS.SCHEMA_NAME.eq(PUBLIC_SCHEMA))
+                    .and(TABLE_LOCK_SETTINGS.TABLE_NAME.eq(TARGET))
+                    .execute();
             dsl.execute("SET lock_timeout = '3s'");
 
             long started = System.nanoTime();

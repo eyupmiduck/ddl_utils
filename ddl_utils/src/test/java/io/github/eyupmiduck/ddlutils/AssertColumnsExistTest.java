@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,9 +40,7 @@ class AssertColumnsExistTest extends PostgresTestBase {
     }
 
     private void assertColumns(String... columns) {
-        String array = "ARRAY['" + String.join("','", columns)
-                + "']::ddl_utils.non_empty_non_null_text_array";
-        dsl.execute("SELECT ddl_utils_lib.assert_columns_exist('" + PUBLIC_SCHEMA + "." + TABLE
-                + "'::regclass, '" + PUBLIC_SCHEMA + "', '" + TABLE + "', " + array + ", 'test')");
+        Routines.assertColumnsExist(dsl.configuration(), PUBLIC_SCHEMA + "." + TABLE,
+                PUBLIC_SCHEMA, TABLE, columns, "test");
     }
 }

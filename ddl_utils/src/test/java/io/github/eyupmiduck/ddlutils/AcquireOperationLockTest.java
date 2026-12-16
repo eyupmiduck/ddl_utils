@@ -24,9 +24,7 @@ class AcquireOperationLockTest extends PostgresTestBase {
     void holdsTheAdvisoryLockUntilTheTransactionEnds() throws Exception {
         String context = "acquire_operation_lock_test";
         String key = "a";
-        long lockKey = ((Number) dsl.fetchValue(
-                "SELECT ddl_utils_lib.operation_lock_key(?, ARRAY[?]::ddl_utils.non_empty_non_null_text_array)",
-                context, key)).longValue();
+        long lockKey = Routines.operationLockKey(dsl.configuration(), context, new String[]{key});
 
         dsl.transaction(tx -> {
             Routines.acquireOperationLock(tx, context, new String[]{key});
@@ -57,9 +55,7 @@ class AcquireOperationLockTest extends PostgresTestBase {
     void boundedAcquireGivesUpAfterTheRetryBudget() throws Exception {
         String context = "acquire_operation_lock_bounded_test";
         String key = "b";
-        long lockKey = ((Number) dsl.fetchValue(
-                "SELECT ddl_utils_lib.operation_lock_key(?, ARRAY[?]::ddl_utils.non_empty_non_null_text_array)",
-                context, key)).longValue();
+        long lockKey = Routines.operationLockKey(dsl.configuration(), context, new String[]{key});
 
         try (Connection holder = openTestConnection()) {
             holder.setAutoCommit(false);

@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void acceptsOneBasedTextArray() {
-        assertDoesNotThrow(() -> assertOneBased("'{a,b}'::text[]"));
+        assertDoesNotThrow(() -> assertOneBased(new String[]{"a", "b"}));
     }
 
     /**
@@ -26,7 +27,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void acceptsOneBasedBooleanArray() {
-        assertDoesNotThrow(() -> assertOneBased("'{true,false}'::boolean[]"));
+        assertDoesNotThrow(() -> assertOneBased(new Boolean[]{true, false}));
     }
 
     /**
@@ -34,7 +35,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void rejectsZeroBasedArray() {
-        assertSqlState("22023", () -> assertOneBased("'[0:1]={a,b}'::text[]"));
+        assertSqlState("22023", this::assertZeroBased);
     }
 
     /**
@@ -43,7 +44,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void rejectsTwoBasedArray() {
-        assertSqlState("22023", () -> assertOneBased("'[2:3]={a,b}'::text[]"));
+        assertSqlState("22023", this::assertTwoBased);
     }
 
     /**
@@ -51,7 +52,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void rejectsEmptyArray() {
-        assertSqlState("22023", () -> assertOneBased("'{}'::text[]"));
+        assertSqlState("22023", () -> assertOneBased(new String[0]));
     }
 
     /**
@@ -60,7 +61,10 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void rejectsNullArray() {
-        assertSqlState("22023", () -> assertOneBased("NULL::text[]"));
+        // jOOQ renders a NULL Object[] for a polymorphic anyarray parameter as
+        // the invalid cast any[], so the NULL case supplies a typed SQL NULL.
+        assertSqlState("22023", () -> dsl.fetchOne(
+                "SELECT ddl_utils_lib.assert_one_based(NULL::text[], ?)", "ctx"));
     }
 
     /**
@@ -69,7 +73,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void rejectsMultidimensionalArray() {
-        assertSqlState("22023", () -> assertOneBased("ARRAY[['a'], ['b']]::text[]"));
+        assertSqlState("22023", () -> assertOneBased(new String[][]{{"a"}, {"b"}}));
     }
 
     /**
@@ -78,7 +82,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void multidimensionalArrayReportsItsShape() {
-        assertMessageContains("ARRAY[['a'], ['b']]::text[]", "array must be one-dimensional");
+        assertMessageContains(new String[][]{{"a"}, {"b"}}, "array must be one-dimensional");
     }
 
     /**
@@ -90,7 +94,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void emptyMultidimensionalLiteralCollapsesToEmpty() {
-        assertMessageContains("ARRAY[ARRAY[]::text[]]", "array must not be empty");
+        assertMessageContains(new String[][]{{}}, "array must not be empty");
     }
 
     /**
@@ -100,7 +104,7 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void emptyOneDimensionalArrayReportsEmptiness() {
-        assertMessageContains("'{}'::text[]", "array must not be empty");
+        assertMessageContains(new String[0], "array must not be empty");
     }
 
     /**
@@ -108,22 +112,41 @@ class AssertOneBasedTest extends PostgresTestBase {
      */
     @Test
     void zeroBasedArrayReportsTheLowerBound() {
-        assertMessageContains("'[0:1]={a,b}'::text[]", "array must be 1-based");
+        DataAccessException failure = assertThrows(DataAccessException.class, this::assertZeroBased);
+        assertEquals("22023", failure.sqlState());
+        assertTrue(failure.getMessage().contains("array must be 1-based"),
+                () -> "expected the lower-bound defect in: " + failure.getMessage());
     }
 
     /**
      * Asserts that the call fails with 22023 and the expected message fragment.
      */
-    private void assertMessageContains(String valueExpression, String expected) {
+    private void assertMessageContains(Object[] values, String expected) {
         DataAccessException failure = assertThrows(DataAccessException.class,
-                () -> assertOneBased(valueExpression));
+                () -> assertOneBased(values));
 
         assertEquals("22023", failure.sqlState());
         assertTrue(failure.getMessage().contains(expected),
                 () -> "expected \"" + expected + "\" in: " + failure.getMessage());
     }
 
-    private void assertOneBased(String valueExpression) {
-        dsl.fetchOne("SELECT ddl_utils_lib.assert_one_based(" + valueExpression + ", ?)", "ctx");
+    private void assertOneBased(Object[] values) {
+        Routines.assertOneBased(dsl.configuration(), values, "ctx");
+    }
+
+    /**
+     * Calls the function with a 0-based array literal, which a Java array cannot
+     * express.
+     */
+    private void assertZeroBased() {
+        dsl.fetchOne("SELECT ddl_utils_lib.assert_one_based('[0:1]={a,b}'::text[], ?)", "ctx");
+    }
+
+    /**
+     * Calls the function with a 2-based array literal, which jOOQ's array
+     * binding cannot express (Java arrays are always 1-based).
+     */
+    private void assertTwoBased() {
+        dsl.fetchOne("SELECT ddl_utils_lib.assert_one_based('[2:3]={a,b}'::text[], ?)", "ctx");
     }
 }

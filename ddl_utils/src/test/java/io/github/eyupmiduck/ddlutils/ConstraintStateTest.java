@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
-import org.jooq.Record;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.tables.records.ConstraintStateRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,14 +36,14 @@ class ConstraintStateTest extends PostgresTestBase {
      */
     @Test
     void reportsValidationState() {
-        Record valid = state("c_valid", "c");
+        ConstraintStateRecord valid = state("c_valid", "c");
         assertNotNull(valid);
-        assertNotNull(valid.get("constraint_oid"));
-        assertEquals(true, valid.get("convalidated", Boolean.class));
+        assertNotNull(valid.getConstraintOid());
+        assertEquals(true, valid.getConvalidated());
 
-        Record notValid = state("c_not_valid", "c");
+        ConstraintStateRecord notValid = state("c_not_valid", "c");
         assertNotNull(notValid);
-        assertEquals(false, notValid.get("convalidated", Boolean.class));
+        assertEquals(false, notValid.getConvalidated());
     }
 
     /**
@@ -54,8 +55,9 @@ class ConstraintStateTest extends PostgresTestBase {
         assertNull(state("missing", "c"));
     }
 
-    private Record state(String constraint, String contype) {
-        return dsl.fetchOne("SELECT * FROM ddl_utils_lib.constraint_state('" + PUBLIC_SCHEMA + "."
-                + TABLE + "'::regclass, '" + constraint + "', '" + contype + "')");
+    private ConstraintStateRecord state(String constraint, String contype) {
+        var rows = Routines.constraintState(dsl.configuration(),
+                PUBLIC_SCHEMA + "." + TABLE, constraint, contype);
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 }

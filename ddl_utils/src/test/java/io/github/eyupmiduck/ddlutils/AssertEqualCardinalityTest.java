@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -17,7 +18,7 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
     @Test
     void acceptsEqualLengths() {
         assertDoesNotThrow(() -> assertEqualCardinality(
-                "ARRAY['a', 'b']::text[]", "ARRAY['c', 'd']::text[]"));
+                new String[]{"a", "b"}, new String[]{"c", "d"}));
     }
 
     /**
@@ -26,7 +27,7 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
     @Test
     void rejectsDifferentLengths() {
         assertSqlState("22023", () -> assertEqualCardinality(
-                "ARRAY['a', 'b']::text[]", "ARRAY['c']::text[]"));
+                new String[]{"a", "b"}, new String[]{"c"}));
     }
 
     /**
@@ -35,8 +36,11 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
      */
     @Test
     void rejectsNullArray() {
-        assertSqlState("22023", () -> assertEqualCardinality(
-                "NULL::text[]", "ARRAY['c']::text[]"));
+        // jOOQ renders a NULL Object[] for a polymorphic anyarray parameter as
+        // the invalid cast any[], so the NULL case supplies a typed SQL NULL.
+        assertSqlState("22023", () -> dsl.fetchOne(
+                "SELECT ddl_utils_lib.assert_equal_cardinality(NULL::text[], ARRAY['c']::text[], ?)",
+                "ctx"));
     }
 
     /**
@@ -45,7 +49,10 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
      */
     @Test
     void rejectsBothNullArrays() {
-        assertSqlState("22023", () -> assertEqualCardinality("NULL::text[]", "NULL::text[]"));
+        // A typed SQL NULL is needed for the polymorphic anyarray parameter.
+        assertSqlState("22023", () -> dsl.fetchOne(
+                "SELECT ddl_utils_lib.assert_equal_cardinality(NULL::text[], NULL::text[], ?)",
+                "ctx"));
     }
 
     /**
@@ -53,7 +60,7 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
      */
     @Test
     void acceptsTwoEmptyArrays() {
-        assertDoesNotThrow(() -> assertEqualCardinality("ARRAY[]::text[]", "ARRAY[]::text[]"));
+        assertDoesNotThrow(() -> assertEqualCardinality(new String[0], new String[0]));
     }
 
     /**
@@ -61,7 +68,10 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
      */
     @Test
     void rejectsEmptyAgainstNull() {
-        assertSqlState("22023", () -> assertEqualCardinality("ARRAY[]::text[]", "NULL::text[]"));
+        // A typed SQL NULL is needed for the polymorphic anyarray parameter.
+        assertSqlState("22023", () -> dsl.fetchOne(
+                "SELECT ddl_utils_lib.assert_equal_cardinality(ARRAY[]::text[], NULL::text[], ?)",
+                "ctx"));
     }
 
     /**
@@ -71,7 +81,7 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
     @Test
     void acceptsEqualCardinalityMultidimensionalArrays() {
         assertDoesNotThrow(() -> assertEqualCardinality(
-                "ARRAY[['a', 'b']]::text[]", "ARRAY[['c', 'd']]::text[]"));
+                new String[][]{{"a", "b"}}, new String[][]{{"c", "d"}}));
     }
 
     /**
@@ -82,7 +92,8 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
     @Test
     void acceptsDifferentShapesWithTheSameTotalElementCount() {
         assertDoesNotThrow(() -> assertEqualCardinality(
-                "ARRAY[['a', 'b'], ['c', 'd']]::text[]", "ARRAY[['e', 'f', 'g', 'h']]::text[]"));
+                new String[][]{{"a", "b"}, {"c", "d"}},
+                new String[][]{{"e", "f", "g", "h"}}));
     }
 
     /**
@@ -93,11 +104,11 @@ class AssertEqualCardinalityTest extends PostgresTestBase {
     @Test
     void rejectsMismatchedTotalElementCountWithTheSameFirstDimension() {
         assertSqlState("22023", () -> assertEqualCardinality(
-                "ARRAY[['a', 'b'], ['c', 'd']]::text[]", "ARRAY[['e', 'f', 'g'], ['h', 'i', 'j']]::text[]"));
+                new String[][]{{"a", "b"}, {"c", "d"}},
+                new String[][]{{"e", "f", "g"}, {"h", "i", "j"}}));
     }
 
-    private void assertEqualCardinality(String a, String b) {
-        // Both arguments are compile-time SQL literals supplied by the test.
-        dsl.fetchOne("SELECT ddl_utils_lib.assert_equal_cardinality(" + a + ", " + b + ", ?)", "ctx");
+    private void assertEqualCardinality(Object[] a, Object[] b) {
+        Routines.assertEqualCardinality(dsl.configuration(), a, b, "ctx");
     }
 }

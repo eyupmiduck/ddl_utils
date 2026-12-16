@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,7 +76,7 @@ class ColumnNotNullTest extends PostgresTestBase {
     }
 
     private boolean notNull(String column) {
-        return evaluate("ddl_utils_lib.column_not_null('" + PUBLIC_SCHEMA + "." + TABLE
-                + "'::regclass, '" + TABLE + "', '" + column + "', 'test')", Boolean.class);
+        return Routines.columnNotNull(dsl.configuration(), PUBLIC_SCHEMA + "." + TABLE,
+                TABLE, column, "test");
     }
 }

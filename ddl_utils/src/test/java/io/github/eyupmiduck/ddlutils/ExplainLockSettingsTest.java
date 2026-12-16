@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
-import org.jooq.Record;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.records.ExplainLockSettingsRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -16,6 +17,10 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     private static final String TABLE = "explain_lock_target";
     private static final String MISSING_TABLE = "explain_lock_missing";
 
+    private static String warnings(ExplainLockSettingsRecord row) {
+        return String.join("|", row.getWarnings());
+    }
+
     @AfterEach
     void cleanUp() {
         clearTableLockSettings(PUBLIC_SCHEMA, TABLE);
@@ -30,13 +35,13 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     void tableOverrideWins() {
         setTableLockSettings(PUBLIC_SCHEMA, TABLE, 1000, 1500, 3000);
 
-        Record row = explain(TABLE);
+        ExplainLockSettingsRecord row = explain(TABLE);
         assertNotNull(row);
-        assertEquals(1000, row.get("ddl_lock_timeout", Integer.class));
-        assertEquals(1500, row.get("sleep_time", Integer.class));
-        assertEquals(3000, row.get("statement_duration", Integer.class));
-        assertEquals("table", row.get("source", String.class));
-        assertEquals("", row.get("warnings", String.class));
+        assertEquals(1000, row.getDdlLockTimeout());
+        assertEquals(1500, row.getSleepTime());
+        assertEquals(3000, row.getStatementDuration());
+        assertEquals("table", row.getSource());
+        assertEquals("", warnings(row));
     }
 
     /**
@@ -46,12 +51,12 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     void schemaOverrideWinsOverDatabase() {
         setSchemaLockSettings(PUBLIC_SCHEMA, 444, 555, 666);
 
-        Record row = explain(MISSING_TABLE);
+        ExplainLockSettingsRecord row = explain(MISSING_TABLE);
         assertNotNull(row);
-        assertEquals(444, row.get("ddl_lock_timeout", Integer.class));
-        assertEquals(555, row.get("sleep_time", Integer.class));
-        assertEquals(666, row.get("statement_duration", Integer.class));
-        assertEquals("schema", row.get("source", String.class));
+        assertEquals(444, row.getDdlLockTimeout());
+        assertEquals(555, row.getSleepTime());
+        assertEquals(666, row.getStatementDuration());
+        assertEquals("schema", row.getSource());
     }
 
     /**
@@ -59,12 +64,12 @@ class ExplainLockSettingsTest extends PostgresTestBase {
      */
     @Test
     void databaseDefaultsAreTheFallback() {
-        Record row = explain(MISSING_TABLE);
+        ExplainLockSettingsRecord row = explain(MISSING_TABLE);
         assertNotNull(row);
-        assertEquals(100, row.get("ddl_lock_timeout", Integer.class));
-        assertEquals(1000, row.get("sleep_time", Integer.class));
-        assertEquals(30000, row.get("statement_duration", Integer.class));
-        assertEquals("database", row.get("source", String.class));
+        assertEquals(100, row.getDdlLockTimeout());
+        assertEquals(1000, row.getSleepTime());
+        assertEquals(30000, row.getStatementDuration());
+        assertEquals("database", row.getSource());
     }
 
     /**
@@ -75,23 +80,18 @@ class ExplainLockSettingsTest extends PostgresTestBase {
     void reportsWarningsForPreProvisionedTable() {
         setTableLockSettings(PUBLIC_SCHEMA, MISSING_TABLE, 0, 0, 0);
 
-        Record row = explain(MISSING_TABLE);
+        ExplainLockSettingsRecord row = explain(MISSING_TABLE);
         assertNotNull(row);
-        assertEquals("table", row.get("source", String.class));
-        assertEquals(0, row.get("ddl_lock_timeout", Integer.class));
-        assertTrue(row.get("warnings", String.class).contains("timeout is disabled"));
-        assertTrue(row.get("warnings", String.class).contains("busy-wait"));
-        assertTrue(row.get("warnings", String.class).contains("no retry"));
+        assertEquals("table", row.getSource());
+        assertEquals(0, row.getDdlLockTimeout());
+        String warnings = warnings(row);
+        assertTrue(warnings.contains("timeout is disabled"));
+        assertTrue(warnings.contains("busy-wait"));
+        assertTrue(warnings.contains("no retry"));
     }
 
-    private Record explain(String table) {
-        return dsl.fetchOne("""
-                SELECT ddl_lock_timeout,
-                       sleep_time,
-                       statement_duration,
-                       source,
-                       pg_catalog.array_to_string(warnings, '|') AS warnings
-                FROM ddl_utils.explain_lock_settings(?, ?)
-                """, PUBLIC_SCHEMA, table);
+    private ExplainLockSettingsRecord explain(String table) {
+        var rows = Routines.explainLockSettings(dsl.configuration(), PUBLIC_SCHEMA, table);
+        return rows.isEmpty() ? null : rows.getFirst();
     }
 }

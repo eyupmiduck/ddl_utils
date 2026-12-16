@@ -477,15 +477,16 @@ Suggested dependencies (for `bd dep add`):
     1. `CREATE TABLE public.frag_t (id int); CREATE TABLE public.frag_victim (id int);`
     2.
   `SELECT ddl_utils_lib.alter_table('public','frag_t','ADD COLUMN pad$x$ int; DROP TABLE public.frag_victim',100,10,1000);`
-  - Expected: 22023 ("statement separator or comment").
-  - Actual: `frag_t.pad$x$` exists and `to_regclass('public.frag_victim')` is NULL.
-    3. Structured variant: `ALTER TABLE public.frag_t ADD COLUMN c$q$ int;` then
-       `SELECT ddl_utils_lib.add_check_constraint('public','frag_t','frag_ck','c$q$ IS NOT NULL)--',100,10,1000);`
-        - Expected: 22023.
-        - Actual: the constraint is created with `convalidated = true`, because the trailing `NOT VALID` was commented
-          out.
-    4. Scanner only: `has_unquoted_token('a$q$;', ARRAY[';'], false)` returns `false`, and
-       `has_top_level_comma('a$q$, b')` returns `false`.
+    - Expected: 22023 ("statement separator or comment").
+    - Actual: `frag_t.pad$x$` exists and `to_regclass('public.frag_victim')` is NULL.
+        3. Structured variant: `ALTER TABLE public.frag_t ADD COLUMN c$q$ int;` then
+           `SELECT ddl_utils_lib.add_check_constraint('public','frag_t','frag_ck','c$q$ IS NOT NULL)--',100,10,1000);`
+            - Expected: 22023.
+            - Actual: the constraint is created with `convalidated = true`, because the trailing `NOT VALID` was
+              commented
+              out.
+        4. Scanner only: `has_unquoted_token('a$q$;', ARRAY[';'], false)` returns `false`, and
+           `has_top_level_comma('a$q$, b')` returns `false`.
 - **Why existing tests don't catch it**:
     - `HasUnquotedTokenTest.classifiesMalformedInputConservatively` uses `"a $q$;"`, with a space, where PostgreSQL
       agrees with the scanner.

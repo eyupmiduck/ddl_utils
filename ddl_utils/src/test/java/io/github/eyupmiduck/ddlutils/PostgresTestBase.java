@@ -4,6 +4,7 @@ import io.github.eyupmiduck.changelogvalidator.testing.ChangelogTestSupport;
 import io.github.eyupmiduck.changelogvalidator.testing.ProjectProfile;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.DSLContext;
+import org.jooq.Field;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
 import org.jooq.exception.DataAccessException;
@@ -540,14 +541,11 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @return the advisory-lock key
      */
     protected long ensureNotNullLockKey(String schema, String table, String column) {
-        return ((Number) dsl.fetchValue("""
-                SELECT ddl_utils_lib.operation_lock_key(
-                        'ddl_utils.ensure_not_null',
-                        ARRAY [
-                            pg_catalog.format('%I.%I', ?, ?),
-                            pg_catalog.format('%I', ?)
-                            ]::ddl_utils.non_empty_non_null_text_array)
-                """, schema, table, column)).longValue();
+        return operationLockKey("ddl_utils.ensure_not_null",
+                DSL.field("ARRAY[pg_catalog.format('%I.%I', {0}, {1}),"
+                                + " pg_catalog.format('%I', {2})]"
+                                + "::ddl_utils.non_empty_non_null_text_array",
+                        Object.class, schema, table, column));
     }
 
     /**
@@ -559,12 +557,10 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @return the advisory-lock key
      */
     protected long ensureCheckConstraintLockKey(String schema, String table) {
-        return ((Number) dsl.fetchValue("""
-                SELECT ddl_utils_lib.operation_lock_key(
-                        'ddl_utils.ensure_check_constraint',
-                        ARRAY [pg_catalog.format('%I.%I', ?, ?)]
-                            ::ddl_utils.non_empty_non_null_text_array)
-                """, schema, table)).longValue();
+        return operationLockKey("ddl_utils.ensure_check_constraint",
+                DSL.field("ARRAY[pg_catalog.format('%I.%I', {0}, {1})]"
+                                + "::ddl_utils.non_empty_non_null_text_array",
+                        Object.class, schema, table));
     }
 
     /**
@@ -579,14 +575,26 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      */
     protected long ensureForeignKeyLockKey(String schema, String table,
                                            String referencedSchema, String referencedTable) {
-        return ((Number) dsl.fetchValue("""
-                SELECT ddl_utils_lib.operation_lock_key(
-                        'ddl_utils.ensure_foreign_key',
-                        ARRAY [
-                            pg_catalog.format('%I.%I', ?, ?),
-                            pg_catalog.format('%I.%I', ?, ?)
-                            ]::ddl_utils.non_empty_non_null_text_array)
-                """, schema, table, referencedSchema, referencedTable)).longValue();
+        return operationLockKey("ddl_utils.ensure_foreign_key",
+                DSL.field("ARRAY[pg_catalog.format('%I.%I', {0}, {1}),"
+                                + " pg_catalog.format('%I.%I', {2}, {3})]"
+                                + "::ddl_utils.non_empty_non_null_text_array",
+                        Object.class, schema, table, referencedSchema, referencedTable));
+    }
+
+    /**
+     * Computes an operation lock key through the generated routine, keeping the
+     * procedure's {@code %I}-formatted identifier keys in SQL so quoted names
+     * match exactly.
+     *
+     * @param context the routine context
+     * @param keys    the SQL expression producing the key array
+     * @return the advisory-lock key
+     */
+    private long operationLockKey(String context, Field<Object> keys) {
+        return dsl.fetchValue(
+                io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines.operationLockKey(
+                        DSL.val(context), keys));
     }
 
     /**

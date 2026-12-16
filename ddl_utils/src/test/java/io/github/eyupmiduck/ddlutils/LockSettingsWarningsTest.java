@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -97,7 +98,7 @@ class LockSettingsWarningsTest extends PostgresTestBase {
     }
 
     private String warnings(int lockTimeout, int sleepTime, int statementDuration) {
-        return evaluate("pg_catalog.array_to_string(ddl_utils.lock_settings_warnings("
-                + lockTimeout + ", " + sleepTime + ", " + statementDuration + "), '|')", String.class);
+        return String.join("|", Routines.lockSettingsWarnings(dsl.configuration(),
+                lockTimeout, sleepTime, statementDuration));
     }
 }

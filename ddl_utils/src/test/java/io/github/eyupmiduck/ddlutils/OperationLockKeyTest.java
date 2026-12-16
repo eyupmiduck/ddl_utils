@@ -1,8 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
-
-import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -52,13 +51,6 @@ class OperationLockKeyTest extends PostgresTestBase {
     }
 
     private long operationLockKey(String context, String... keys) {
-        String placeholders = String.join(", ", Collections.nCopies(keys.length, "?"));
-        Object[] bindings = new Object[keys.length + 1];
-        bindings[0] = context;
-        System.arraycopy(keys, 0, bindings, 1, keys.length);
-        return ((Number) dsl.fetchValue(
-                "SELECT ddl_utils_lib.operation_lock_key(?, ARRAY[" + placeholders
-                        + "]::ddl_utils.non_empty_non_null_text_array)",
-                bindings)).longValue();
+        return Routines.operationLockKey(dsl.configuration(), context, keys);
     }
 }
