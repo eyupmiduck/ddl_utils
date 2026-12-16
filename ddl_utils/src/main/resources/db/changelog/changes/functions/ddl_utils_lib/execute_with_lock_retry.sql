@@ -16,10 +16,14 @@ DECLARE
     l_previous_application_name text;
     l_attempts                  integer := 0;
     l_elapsed_ms                integer;
+    l_last_error                text;
+    l_single_attempt            boolean;
 BEGIN
-    -- The only routine that executes dynamic SQL. alter_table builds the
-    -- statement from a validated fragment, and lock_foreign_key_tables builds it
-    -- from validated identifiers and an allow-listed lock mode. The function is
+    -- The only routine that executes caller-influenced statement text.
+    -- alter_table builds the statement from a validated fragment, and
+    -- lock_foreign_key_tables builds it from validated identifiers and an
+    -- allow-listed lock mode (add_identity's catalog-built max() scan also uses
+    -- EXECUTE, but only with %I-quoted identifiers). The function is
     -- SECURITY INVOKER, so a direct caller already holds the privileges the
     -- statement uses. PlpgsqlCheckTest allow-lists the security warning for the
     -- EXECUTE below.
@@ -38,6 +42,27 @@ BEGIN
             pg_catalog.left('ddl_utils:' || i_context, 63),
             true
             );
+
+    -- Inside an explicit caller transaction, an earlier helper can already
+    -- hold a strong relation lock on another table. Retrying here would keep
+    -- that earlier lock held through every timeout and sleep; make a single
+    -- attempt instead so the caller fails fast rather than blocking unrelated
+    -- traffic. Autocommit calls hold no strong relation locks at entry and keep
+    -- the normal retry loop (the procedure's own internal helper chaining also
+    -- finds its locks already held and succeeds on this first attempt).
+    l_single_attempt := EXISTS (SELECT 1
+                                FROM pg_catalog.pg_locks AS l
+                                         JOIN pg_catalog.pg_class AS c ON c.oid = l.relation
+                                         JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                                WHERE l.pid = pg_catalog.pg_backend_pid()
+                                  AND l.locktype = 'relation'
+                                  AND l.granted
+                                  AND l.mode IN ('ShareUpdateExclusiveLock', 'ShareLock',
+                                                 'ShareRowExclusiveLock', 'ExclusiveLock',
+                                                 'AccessExclusiveLock')
+                                  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                                  AND n.nspname NOT LIKE 'pg_temp_%'
+                                  AND n.nspname NOT LIKE 'pg_toast%');
 
     LOOP
         l_attempts := l_attempts + 1;
@@ -69,8 +94,14 @@ BEGIN
             RETURN;
         EXCEPTION
             WHEN lock_not_available THEN
-                IF pg_catalog.clock_timestamp() - l_started_at
-                    >= i_statement_duration * interval '1 millisecond' THEN
+                -- Keep the server's original error for DETAIL so the final
+                -- budget-exhausted 55P03 does not discard why the last attempt
+                -- failed (for example a lock timeout on a referenced table or
+                -- partition rather than the named target).
+                l_last_error := SQLERRM;
+                IF l_single_attempt
+                    OR pg_catalog.clock_timestamp() - l_started_at
+                       >= i_statement_duration * interval '1 millisecond' THEN
                     l_elapsed_ms := pg_catalog.round(
                             pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - l_started_at)
                                 * 1000)::integer;
@@ -80,7 +111,15 @@ BEGIN
                         l_attempts,
                         l_elapsed_ms,
                         i_statement_duration
-                        USING ERRCODE = '55P03';
+                        USING
+                            ERRCODE = '55P03',
+                            DETAIL = pg_catalog.format('The last attempt failed with: %s', l_last_error),
+                            HINT = CASE
+                                       WHEN l_single_attempt THEN
+                                           'Use pg_blocking_pids(pg_backend_pid()) to find the blocking session and ddl_utils.explain_lock_settings() to review the lock timings. The caller''s transaction already holds a strong relation lock, so the runner made a single attempt to avoid holding earlier locks across retries.'
+                                       ELSE
+                                           'Use pg_blocking_pids(pg_backend_pid()) to find the blocking session and ddl_utils.explain_lock_settings() to review the lock timings.'
+                                END;
                 END IF;
         END;
 
@@ -93,6 +132,10 @@ COMMENT ON FUNCTION ddl_utils_lib.execute_with_lock_retry IS
     'Internal runner: executes one statement with a bounded lock_timeout and a '
         'retry budget (i_statement_duration). The budget bounds lock acquisition '
         'only; a statement that has its locks may run for as long as it needs. '
-        'A 55P03 reports the attempt count and elapsed time, and the session '
-        'application_name is set to a ddl_utils marker while the call runs and '
-        'restored on success.';
+        'A 55P03 reports the attempt count and elapsed time, includes the last '
+        'attempt''s error in DETAIL and a HINT pointing at pg_blocking_pids() and '
+        'ddl_utils.explain_lock_settings(), and the session application_name is '
+        'set to a ddl_utils marker while the call runs and restored on success. '
+        'If the caller''s transaction already holds a strong relation lock (from '
+        'an earlier helper), only one attempt is made so earlier locks are not '
+        'held through retry sleeps.';

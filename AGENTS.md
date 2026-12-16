@@ -29,7 +29,8 @@ Liquibase section.
 - `scripts/` is a git submodule of `eyupmiduck/workflow_library` (the shared
   build/dev shims: the custom PostgreSQL image, the local-DB scripts, the
   release script). Run `git submodule update --init` after cloning. Keep the
-  submodule commit and the reusable-workflow `uses:` SHA in step.
+  submodule commit and every reusable-workflow `uses:` SHA in step (they pin the
+  same workflow_library commit).
 - Root `pom.xml`: parent POM (`ddl-utils-parent`); all dependency and plugin
   versions are pinned here in `dependencyManagement` / `pluginManagement`.
 - `ddl_utils/`: the main module; base package
@@ -107,7 +108,8 @@ Liquibase section.
   replacement release instead. Do not delete the shared upgrade support or the
   `upgrade.current.version` property.
 - A release is a `v<version>` tag pushed to `main`. The `Release` workflow (`.github/workflows/release.yml`) derives the
-  version from the tag (`-Drevision=${tag#v}`), runs the full `verify` gate, deploys to GitHub
+  version from the tag (`-Drevision=${tag#v}`), runs the full `verify` gate on
+  the PostgreSQL 17–19 matrix, deploys the PostgreSQL 17 build to GitHub
   Packages, then creates the GitHub Release. Do not tag a commit that CI has
   not built green. Cut one with `scripts/cut-release.sh <version>`, which
   refuses anything but a clean, up-to-date `main` and a version newer than the
@@ -244,8 +246,10 @@ Liquibase section.
   `format('... %I ...', ...)` and literals with `%L`, and reject input that
   cannot be safely parameterized (for example an `ALTER TABLE` fragment with
   multiple statements or comments). `ddl_utils_lib.execute_with_lock_retry` is
-  the only routine that executes dynamic SQL; the statement it runs is built by
-  `alter_table` or `lock_foreign_key_tables` from validated identifiers.
+  the only routine that executes caller-influenced statement text; the
+  statement it runs is built by `alter_table` or `lock_foreign_key_tables` from
+  validated identifiers. `add_identity` also uses `EXECUTE` for its
+  catalog-built `max()` scan, with `%I`-quoted identifiers and no caller SQL.
 - Schema-qualify objects or set `search_path` explicitly so a routine behaves
   the same regardless of the caller's `search_path`.
 - Routines run inside the caller's transaction: use `SET LOCAL` for
@@ -270,13 +274,16 @@ Liquibase section.
   `triggers-rollback/` from the `NNN-` file-name rule, like `functions/`.
 - Prefer changes that are safe to deploy against a live database.
 - Consider rollback and idempotency where appropriate.
-- Every released schema changeset is frozen: never edit its id, SQL, rollback
-  or attributes; add a new changeset for schema work. Routine, procedure and
-  trigger changesets are the `runOnChange` exception: edit the object file and
-  its paired rollback in place, keep the changeset id/path/attributes fixed, and
-  do not add versioned copies. A changeset added since the last release may be
-  edited until the release that publishes it, then it is frozen (or, for a
-  `runOnChange` object changeset, editable in place).
+- Every released schema changeset is frozen: never edit its id, forward SQL or
+  attributes; add a new changeset for schema work. Rollback SQL may be
+  corrected for privilege hardening (for example to keep PUBLIC from re-gaining
+  access); Liquibase checksums cover the changes, not the rollback, so existing
+  databases are unaffected. Routine, procedure and trigger changesets are the
+  `runOnChange` exception: edit the object file and its paired rollback in
+  place, keep the changeset id/path/attributes fixed, and do not add versioned
+  copies. A changeset added since the last release may be edited until the
+  release that publishes it, then it is frozen (or, for a `runOnChange` object
+  changeset, editable in place).
 - Liquibase's tracking tables are kept out of the application schemas: they live
   in a dedicated `liquibase` schema as `ddl_utils_databasechangelog` and
   `ddl_utils_databasechangeloglock`. Every entry point sets this — the jOOQ

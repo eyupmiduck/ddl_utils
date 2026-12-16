@@ -90,6 +90,7 @@ Suggested dependencies (for `bd dep add`):
 ## High
 
 ### DDLR-01: `ensure_foreign_key` validate step holds
+
 `SHARE ROW EXCLUSIVE` on the referenced table for the whole scan; PostgreSQL needs only `ROW SHARE`
 
 - **Also reported as**: CL-01, LR-01, and TQ-06 (the matching test gap)
@@ -236,6 +237,7 @@ Suggested dependencies (for `bd dep add`):
     - Add the deadlock-cycle variant, asserting it resolves within about the per-attempt timeout plus the sleep.
 
 ### DDLR-03: PG 18+: `ensure_not_null` treats a
+
 `NOT NULL ... NOT VALID` constraint as done and succeeds without validating
 
 - **Also reported as**: PC-01, DC-01
@@ -258,19 +260,19 @@ Suggested dependencies (for `bd dep add`):
       is stuck in a loop.
 - **Reproducible scenario** (PG 18 / 19 image):
     1.
-    `CREATE TABLE public.nn_t (id int, note text); INSERT INTO public.nn_t VALUES (1, NULL); ALTER TABLE public.nn_t ADD CONSTRAINT nn_t_note_nn NOT NULL note NOT VALID;`
+  `CREATE TABLE public.nn_t (id int, note text); INSERT INTO public.nn_t VALUES (1, NULL); ALTER TABLE public.nn_t ADD CONSTRAINT nn_t_note_nn NOT NULL note NOT VALID;`
     2. Autocommit: `CALL ddl_utils.ensure_not_null('public', 'nn_t', 'note');`
         - Expected: 23514/23502 from validation, or the constraint ends up validated.
         - Actual: success. `convalidated = false`, and `count(*) WHERE note IS NULL = 1`.
     3. `DELETE FROM public.nn_t WHERE note IS NULL;` and run the CALL again. It still succeeds and `convalidated` is
        still `false`.
     4.
-    `CREATE UNIQUE INDEX nn_t_note_idx ON public.nn_t (note); SELECT ddl_utils.add_primary_key_using_index('public','nn_t','nn_t_pk','nn_t_note_idx');`
-    gives 55000 "use ensure_not_null first".
+  `CREATE UNIQUE INDEX nn_t_note_idx ON public.nn_t (note); SELECT ddl_utils.add_primary_key_using_index('public','nn_t','nn_t_pk','nn_t_note_idx');`
+  gives 55000 "use ensure_not_null first".
 - **Why existing tests don't catch it**: `EnsureNotNullProcedureTest` (`makesColumnNotNull`, `isNoOpWhenAlreadyNotNull`,
   `failsOnExistingNullThenSucceedsAfterFix`, `handlesPartitionedParent`) and `ColumnNotNullTest.reportsNullability` use
   only plain NOT NULL. The only 18+ test, `UsingIndexConstraintTest.rejectsUnvalidatedNotNullConstraint`, stops at the
-  55000. The 18 and 19 CI jobs re-run tests shaped for 16 and 17.
+    55000. The 18 and 19 CI jobs re-run tests shaped for 16 and 17.
 - **Suggested fix**:
     - Define "already NOT NULL" as
       `attnotnull AND NOT EXISTS (contype = 'n' AND NOT convalidated AND attnum = ANY(conkey))`. This is the same
@@ -322,6 +324,7 @@ Suggested dependencies (for `bd dep add`):
     5. Release the lock, re-run, and assert convergence.
 
 ### DDLR-05: Settings-wiring tests use 100/100/300, so swapped settings go undetected;
+
 `table_lock_settings` has no direct test
 
 - **Also reported as**: TQ-02
@@ -355,6 +358,7 @@ Suggested dependencies (for `bd dep add`):
     - Convert the `*UsesDatabaseDefaults` tests into contention tests with a distinctive database default.
 
 ### DDLR-06: `ForeignKeyPreLockTest` cannot detect removal of the FK pre-lock;
+
 `lock_foreign_key_tables` has no direct test
 
 - **Also reported as**: TQ-03
@@ -449,6 +453,7 @@ Suggested dependencies (for `bd dep add`):
 ## Medium
 
 ### DDLR-09: Fragment scanner treats `$tag$` after an identifier as a dollar quote, so
+
 `;`, comment and comma guards can be bypassed
 
 - **Also reported as**: DC-02
@@ -471,9 +476,9 @@ Suggested dependencies (for `bd dep add`):
 - **Reproducible scenario**:
     1. `CREATE TABLE public.frag_t (id int); CREATE TABLE public.frag_victim (id int);`
     2.
-    `SELECT ddl_utils_lib.alter_table('public','frag_t','ADD COLUMN pad$x$ int; DROP TABLE public.frag_victim',100,10,1000);`
-        - Expected: 22023 ("statement separator or comment").
-        - Actual: `frag_t.pad$x$` exists and `to_regclass('public.frag_victim')` is NULL.
+  `SELECT ddl_utils_lib.alter_table('public','frag_t','ADD COLUMN pad$x$ int; DROP TABLE public.frag_victim',100,10,1000);`
+  - Expected: 22023 ("statement separator or comment").
+  - Actual: `frag_t.pad$x$` exists and `to_regclass('public.frag_victim')` is NULL.
     3. Structured variant: `ALTER TABLE public.frag_t ADD COLUMN c$q$ int;` then
        `SELECT ddl_utils_lib.add_check_constraint('public','frag_t','frag_ck','c$q$ IS NOT NULL)--',100,10,1000);`
         - Expected: 22023.
@@ -493,6 +498,7 @@ Suggested dependencies (for `bd dep add`):
   `alter_table` stacking case, asserting the victim survives.
 
 ### DDLR-10: `ddl_lock_timeout` below
+
 `deadlock_timeout` disables deadlock detection and autovacuum preemption; advisory-lock wait is unbounded
 
 - **Also reported as**: CL-03. LR also raised the autovacuum interaction as a cross-cutting note.
@@ -613,7 +619,7 @@ Suggested dependencies (for `bd dep add`):
       `PlpgsqlCheckTest` there.
 - **Reproducible scenario** (PG 18):
     1.
-    `CREATE TABLE public.ref (id int PRIMARY KEY); CREATE TABLE public.src (id int, ref_id int); ALTER TABLE public.src ADD CONSTRAINT src_ref_fk FOREIGN KEY (ref_id) REFERENCES public.ref (id) NOT ENFORCED;`
+  `CREATE TABLE public.ref (id int PRIMARY KEY); CREATE TABLE public.src (id int, ref_id int); ALTER TABLE public.src ADD CONSTRAINT src_ref_fk FOREIGN KEY (ref_id) REFERENCES public.ref (id) NOT ENFORCED;`
     2. `CALL ddl_utils.ensure_foreign_key('public','src','src_ref_fk',ARRAY['ref_id'],'public','ref',ARRAY['id']);`
         - Expected: 42710.
         - Actual: a VALIDATE error raised after `public.ref` was locked in SRE. It repeats on every call.
@@ -635,6 +641,7 @@ Suggested dependencies (for `bd dep add`):
   table lock was taken.
 
 ### DDLR-14: Dropping an FK takes
+
 `ACCESS EXCLUSIVE` on the referenced table, bounded only by the referencing table's settings
 
 - **Also reported as**: PC-04
@@ -664,6 +671,7 @@ Suggested dependencies (for `bd dep add`):
   55P03 within that budget.
 
 ### DDLR-15: `add_identity`'s
+
 `max()` is filtered by row-level security; under FORCE RLS the sequence starts below hidden rows
 
 - **Also reported as**: DC-04
@@ -676,7 +684,7 @@ Suggested dependencies (for `bd dep add`):
   where the column has no unique index.
 - **Reproducible scenario**:
     1.
-    `CREATE TABLE public.rls_t (id int NOT NULL, tenant text NOT NULL); INSERT INTO public.rls_t VALUES (1,'a'),(500,'b'); ALTER TABLE public.rls_t ENABLE ROW LEVEL SECURITY; ALTER TABLE public.rls_t FORCE ROW LEVEL SECURITY; CREATE POLICY p ON public.rls_t USING (tenant = current_setting('app.tenant', true));`
+  `CREATE TABLE public.rls_t (id int NOT NULL, tenant text NOT NULL); INSERT INTO public.rls_t VALUES (1,'a'),(500,'b'); ALTER TABLE public.rls_t ENABLE ROW LEVEL SECURITY; ALTER TABLE public.rls_t FORCE ROW LEVEL SECURITY; CREATE POLICY p ON public.rls_t USING (tenant = current_setting('app.tenant', true));`
     2. `SET app.tenant = 'a'; SELECT ddl_utils_lib.add_identity('public','rls_t','id','by default',100,10,1000);`
     3. Expected: the sequence is at 500, or the call fails closed. Actual: `last_value = 1`, and later inserts
        eventually produce `id = 500` again.
@@ -701,7 +709,7 @@ Suggested dependencies (for `bd dep add`):
   default.
 - **Reproducible scenario**:
     1.
-    `CREATE DOMAIN public.pos_int AS int CHECK (VALUE > 0); CREATE TABLE public.dom_t AS SELECT g AS id FROM generate_series(1,100000) g;`
+  `CREATE DOMAIN public.pos_int AS int CHECK (VALUE > 0); CREATE TABLE public.dom_t AS SELECT g AS id FROM generate_series(1,100000) g;`
     2. Record `pg_relation_filenode('public.dom_t')` as F1, run
        `SELECT ddl_utils.add_column('public','dom_t','d','public.pos_int',true);`, and record the filenode as F2.
     3. Expected (per the docs): F1 = F2. Actual (on affected versions): F1 ≠ F2.
@@ -812,6 +820,7 @@ Suggested dependencies (for `bd dep add`):
 ## Low
 
 ### DDLR-21: Partitioned-parent lock docs wrong: one attempt's wait is cumulative across partitions; VALIDATE takes
+
 `SHARE UPDATE EXCLUSIVE`
 
 - **Also reported as**: CL-05, PC-06
@@ -921,6 +930,7 @@ Suggested dependencies (for `bd dep add`):
 - **Suggested regression test**: A PG 18-gated virtual-column case.
 
 ### DDLR-26: PG 18+: not-null constraints are
+
 `pg_constraint` rows that the constraint helpers can drop, rename or collide with
 
 - **Also reported as**: PC-05
@@ -980,6 +990,7 @@ Suggested dependencies (for `bd dep add`):
 - **Suggested regression test**: The scenario, asserting 22023 and that the victim survives.
 
 ### DDLR-29:
+
 `add_*_using_index_if_absent` accepts a same-named constraint even when the requested index is a different, live index
 
 - **Also reported as**: DC-07
@@ -996,7 +1007,7 @@ Suggested dependencies (for `bd dep add`):
 - **Why existing tests don't catch it**: The `ConvergenceTest`/`ConvergenceLibTest` cases never combine a same-named,
   same-kind constraint with a live, different index.
 - **Suggested fix**: When the constraint exists and `i_index_name` resolves to an OID other than `conindid`, raise
-  42710.
+    42710.
 - **Suggested regression test**: The scenario, for both the unique and primary-key variants.
 
 ### DDLR-30: `rename_table` carries settings with the object, so a rename-swap leaves the live name without its override

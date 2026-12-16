@@ -18,6 +18,8 @@ $$
 DECLARE
     l_columns            text;
     l_referenced_columns text;
+    l_source_relation    regclass;
+    l_relkind            text;
 BEGIN
     -- PostgreSQL truncates an identifier to NAMEDATALEN - 1 bytes with only a
     -- NOTICE, so an over-long constraint name would be added under a truncated
@@ -29,7 +31,17 @@ BEGIN
     END IF;
 
     -- The referenced schema and table are emitted with %I in the fragment, not
-    -- routed through alter_table's own guard.
+    -- routed through alter_table's own guard; the source names are checked here
+    -- too so the early partitioned-table probe below cannot see a truncated
+    -- relation.
+    PERFORM ddl_utils_lib.assert_identifier_length(
+            i_value => i_schema_name,
+            i_context => 'ddl_utils_lib.add_foreign_key',
+            i_argument => 'i_schema_name');
+    PERFORM ddl_utils_lib.assert_identifier_length(
+            i_value => i_table_name,
+            i_context => 'ddl_utils_lib.add_foreign_key',
+            i_argument => 'i_table_name');
     PERFORM ddl_utils_lib.assert_identifier_length(
             i_value => i_referenced_schema_name,
             i_context => 'ddl_utils_lib.add_foreign_key',
@@ -38,6 +50,26 @@ BEGIN
             i_value => i_referenced_table_name,
             i_context => 'ddl_utils_lib.add_foreign_key',
             i_argument => 'i_referenced_table_name');
+
+    -- PostgreSQL supports NOT VALID foreign keys on a partitioned source only
+    -- from version 18. Fail up front with 0A000 instead of a raw server error
+    -- after taking table locks on 17 and earlier.
+    IF pg_catalog.current_setting('server_version_num')::integer < 180000 THEN
+        l_source_relation := pg_catalog.to_regclass(
+                pg_catalog.format('%I.%I', i_schema_name, i_table_name));
+        IF l_source_relation IS NOT NULL THEN
+            SELECT c.relkind::text
+            INTO l_relkind
+            FROM pg_catalog.pg_class AS c
+            WHERE c.oid = l_source_relation;
+            IF l_relkind = 'p' THEN
+                RAISE EXCEPTION
+                    'ddl_utils_lib.add_foreign_key: cannot add a NOT VALID foreign key to partitioned table %.% before PostgreSQL 18',
+                    i_schema_name, i_table_name
+                    USING ERRCODE = '0A000';
+            END IF;
+        END IF;
+    END IF;
 
     PERFORM ddl_utils_lib.assert_equal_cardinality(
             i_a => i_column_names,

@@ -97,8 +97,11 @@ Findings that the pattern rests on:
 ## Caller contract
 
 Because a procedure commits, it must run in **autocommit**. Calling it inside a
-client-side transaction block fails with `invalid transaction termination`.
-From JDBC/jOOQ that means autocommit on (the tests do this).
+client-side transaction block fails with `invalid transaction termination`
+(`2D000`). Each procedure begins with `COMMIT;` before any lock or advisory
+lock, so a misuse fails immediately holding no relation lock; in the supported
+autocommit `CALL` that first commit is a harmless boundary. From JDBC/jOOQ that
+means autocommit on (the tests do this).
 
 ## External DDL between steps
 
@@ -114,9 +117,10 @@ the catalog before acting:
 - A relation dropped and recreated under the same name is treated as the target
   relation: the procedures address tables by name, not OID. Do not replace a
   table while a committed procedure is in flight on it.
-- `ensure_not_null` raises `55000` if the column was made nullable between the
-  `SET NOT NULL` step and cleanup, and leaves the temporary proof in place. A
-  re-run sets `NOT NULL` again and removes the proof.
+- `ensure_not_null` raises `55000` if the temporary proof is missing or not
+  validated before `SET NOT NULL`, or if the column was made nullable between
+  the `SET NOT NULL` step and cleanup; a re-run re-establishes the proof and
+  completes the column.
 - `ensure_foreign_key` compares the stored definition with the caller's column
   names. A column renamed in the gap makes the stored definition use the new
   name, so step 2 raises `42710` and leaves the key `NOT VALID`; re-run with the
@@ -169,7 +173,10 @@ name-addressed, so a relation dropped or renamed in the gap fails closed with
    already valid.
 3. `ddl_utils_lib.set_not_null(<col>)` — skips its scan because the valid
    `CHECK` proves the column non-null. Skipped when the column is already
-   `NOT NULL`.
+   `NOT NULL`. If the proof constraint has vanished or is not validated in the
+   gap (external DDL), the call raises `55000` instead of falling back to a
+   full-scan `SET NOT NULL` under `ACCESS EXCLUSIVE`; a re-run recreates and
+   validates the proof.
 4. `ddl_utils_lib.drop_constraint(<tmp>)` — cleanup; runs when the temporary
    proof still exists **and the column is still `NOT NULL`**, so a leftover
    constraint is removed and a concurrent call's cleanup is not repeated. If
@@ -180,14 +187,22 @@ name-addressed, so a relation dropped or renamed in the gap fails closed with
 constraint. A call interrupted after any step is completed by re-running it. A
 call on an already-`NOT NULL` column performs no `ALTER TABLE` at all, so a
 re-applied migration does not re-take an `ACCESS EXCLUSIVE` lock or re-scan the
-table.
+table. On PostgreSQL 18+, a catalogued `NOT NULL` constraint that is still `NOT
+VALID` does not count as already done: the procedure runs the proof path and
+validates both constraints, so existing NULLs fail with `23514` and a clean
+column ends with `convalidated = true`.
 
-A partitioned parent (`relkind` `p`) is accepted, but `ADD CONSTRAINT`,
-`VALIDATE CONSTRAINT`, `SET NOT NULL` and `DROP CONSTRAINT` recurse to every
-partition and each partition is locked `ACCESS EXCLUSIVE` for its statement.
-The lock/retry settings bound only the parent statement, so the
-no-long-`ACCESS EXCLUSIVE` guarantee does not cover the partitions; account for
-them in the maintenance window.
+A partitioned parent (`relkind` `p`) is accepted, but every `ALTER TABLE`
+recurses to every partition. `ADD CONSTRAINT`, `SET NOT NULL` and `DROP
+CONSTRAINT` take `ACCESS EXCLUSIVE` on the parent and each partition, whereas
+`VALIDATE CONSTRAINT` takes `SHARE UPDATE EXCLUSIVE` on the parent and each
+partition (and `ROW SHARE` on a foreign key's referenced table), so validation
+does not block DML. Each lock acquisition is bounded separately by
+`ddl_lock_timeout`; while one attempt waits on partition *k* it already holds
+the parent and partitions 1.. *k*-1, so a single attempt's cumulative wait can
+reach *N* × `ddl_lock_timeout` and exceed both the per-attempt timeout and the
+`statement_duration` budget (checked only after an attempt fails). Account for
+the per-partition lock window in the maintenance schedule.
 
 ### `ddl_utils.ensure_check_constraint(i_schema_name, i_table_name, i_constraint_name, i_check_expression)`
 
@@ -222,7 +237,13 @@ same-kind conflict guard also runs under the first lock.
 The constraint **name is the identity**: a same-named `CHECK` is treated as the
 target and its expression is not re-checked. A `CHECK` expression cannot be
 compared exactly (`pg_get_constraintdef` returns a normalized, version-dependent
-form), so use a distinct name per expression.
+form), so use a distinct name per expression. A same-named `NOT ENFORCED` CHECK (PostgreSQL 18+) has different semantics
+and raises `42710` before any table
+lock instead of failing at validation on every re-run. On PostgreSQL 18+ a
+column's `NOT NULL` constraint is also a `pg_constraint` row auto-named
+`<table>_<column>_not_null`; a CHECK request using that conventional name
+collides and raises `42710` (on PostgreSQL 17 the same call succeeds), so pick
+a name that does not match an existing column's generated not-null constraint.
 
 ###
 
@@ -245,10 +266,15 @@ same way. The procedure reads both tables' effective settings and, before each
 step, calls `lock_foreign_key_tables` so both tables are locked in a
 deterministic order with their own budgets: the add step uses `SHARE ROW
 EXCLUSIVE` on both, and the validate step uses `SHARE UPDATE EXCLUSIVE` on the
-source and `SHARE ROW EXCLUSIVE` on the referenced table. The constraint name
+source and `ROW SHARE` on the referenced table (which does not block DML on
+the referenced table). The constraint name
 must be at most 63 bytes (`22023`), as for `ensure_check_constraint`; the source
 and referenced relations must be ordinary or partitioned tables (`relkind`
 `r`/`p`), otherwise a missing relation raises `42P01` and a non-table `42809`.
+A partitioned source table is rejected with `0A000` before any lock on
+PostgreSQL 17 and earlier, because PostgreSQL 18 is the first release that
+supports NOT VALID foreign keys on partitioned tables; on PostgreSQL 18+ the
+add and validate steps work on a partitioned source as on an ordinary table.
 
 Even a `NOT VALID` foreign key requires the referenced columns to be covered by
 a unique index or constraint (a bare unique index is accepted). The procedure
@@ -257,9 +283,11 @@ the generic `ALTER TABLE` error.
 
 Unlike a `CHECK`, a foreign key can be compared exactly, so a same-named key
 that references different columns or a different table is not silently accepted:
-the procedure compares `confrelid` and the `conkey`/`confkey` mapping as a
-multiset (PostgreSQL may reorder the keys) and raises `42710` when the definition
-differs. The mismatch message includes the stored definition. A
+the procedure compares `confrelid`, the `conkey`/`confkey` mapping as a
+multiset (PostgreSQL may reorder the keys), and the treatment of PostgreSQL
+18's `conenforced`/`conperiod` columns (a NOT ENFORCED or temporal FK is a
+different definition) and raises `42710` when the definition differs. The
+mismatch message includes the stored definition. A
 transaction-scoped advisory lock is keyed on the sorted pair of relations, and
 `lock_foreign_key_tables` takes the actual table locks in OID order, so
 reciprocal `ensure_foreign_key(A -> B)` and `(B -> A)` calls cannot deadlock.

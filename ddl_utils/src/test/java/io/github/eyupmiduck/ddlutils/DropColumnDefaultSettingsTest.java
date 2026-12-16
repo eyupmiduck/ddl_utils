@@ -17,13 +17,19 @@ class DropColumnDefaultSettingsTest extends SingleTableTest {
     }
 
     /**
-     * Drops the default using the database defaults. The fixture default is
-     * asserted first, so a missing fixture cannot make the drop a vacuous
-     * no-op.
+     * Drops the default using the database-level settings: a distinctive
+     * database budget is honoured under contention, and the default is dropped
+     * once the lock is released. The fixture default is asserted first, so a
+     * missing fixture cannot make the drop a vacuous no-op.
      */
     @Test
-    void dropColumnDefaultUsesDatabaseDefaults() {
+    void dropColumnDefaultUsesDatabaseDefaults() throws Exception {
         assertEquals("'none'::text", columnAttribute(PUBLIC_SCHEMA, target(), "note", "column_default"));
+
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.dropColumnDefault(dsl.configuration(), PUBLIC_SCHEMA, target(), "note"));
+        assertEquals("'none'::text", columnAttribute(PUBLIC_SCHEMA, target(), "note", "column_default"),
+                "a call that gave up must leave the default in place");
 
         Routines.dropColumnDefault(dsl.configuration(), PUBLIC_SCHEMA, target(), "note");
 

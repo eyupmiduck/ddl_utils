@@ -1,7 +1,9 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
 import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -84,6 +86,22 @@ class AssertNoTopLevelCommaTest extends PostgresTestBase {
                 "coalesce('a,b', 0), ADD COLUMN backdoor text"));
         assertSqlState("22023", () -> assertNoTopLevelComma(
                 "'a''b,c', x"));
+    }
+
+    /**
+     * With {@code standard_conforming_strings = off}, a backslash escapes the
+     * next quote in an ordinary string literal; the comma after the closed
+     * literal is top-level and must still be rejected.
+     */
+    @Test
+    void honorsStandardConformingStringsOff() {
+        assumeStandardConformingStringsCanBeDisabled();
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL standard_conforming_strings = off");
+            assertSqlState("22023", () -> Routines.assertNoTopLevelComma(
+                    tx.configuration(), "'\\'' , x", "ctx"));
+        });
     }
 
     /**

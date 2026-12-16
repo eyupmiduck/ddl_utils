@@ -15,7 +15,31 @@ $$
 DECLARE
     l_settings            ddl_utils.lock_settings;
     l_referenced_settings ddl_utils.lock_settings;
+    l_relation            regclass;
+    l_relkind             text;
 BEGIN
+    -- On PostgreSQL 17 and earlier a partitioned source cannot take a NOT
+    -- VALID foreign key. Reject it before pre-locking either table; over-long
+    -- names are left to lock_foreign_key_tables' own length diagnostics.
+    IF pg_catalog.octet_length(i_schema_name) <= 63
+        AND pg_catalog.octet_length(i_table_name) <= 63
+        AND pg_catalog.current_setting('server_version_num')::integer < 180000 THEN
+        l_relation := pg_catalog.to_regclass(
+                pg_catalog.format('%I.%I', i_schema_name, i_table_name));
+        IF l_relation IS NOT NULL THEN
+            SELECT c.relkind::text
+            INTO l_relkind
+            FROM pg_catalog.pg_class AS c
+            WHERE c.oid = l_relation;
+            IF l_relkind = 'p' THEN
+                RAISE EXCEPTION
+                    'ddl_utils.add_foreign_key: cannot add a NOT VALID foreign key to partitioned table %.% before PostgreSQL 18',
+                    i_schema_name, i_table_name
+                    USING ERRCODE = '0A000';
+            END IF;
+        END IF;
+    END IF;
+
     -- Lock-aware wrapper: resolve each table's effective settings and pre-lock
     -- both before delegating. ADD FOREIGN KEY takes SHARE ROW EXCLUSIVE on both
     -- tables, so the referenced table's override must be honoured too; locking

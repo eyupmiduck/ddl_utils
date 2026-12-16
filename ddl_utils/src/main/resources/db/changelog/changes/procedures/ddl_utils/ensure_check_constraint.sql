@@ -14,6 +14,10 @@ DECLARE
     l_constraint_oid oid;
     l_convalidated   boolean;
 BEGIN
+    -- Fail immediately, before any lock or advisory lock, when called inside an
+    -- explicit transaction block (2D000). In the supported autocommit CALL this
+    -- is a harmless commit boundary for the implicit transaction.
+    COMMIT;
     -- PostgreSQL truncates an identifier to NAMEDATALEN - 1 bytes with only a
     -- NOTICE. The catalog guards below compare conname with the untruncated
     -- argument, so an over-long name would be added under a truncated name,
@@ -51,9 +55,10 @@ BEGIN
     -- runs. The read-then-act guards are separated by COMMIT, so the lock is
     -- taken again before each step; it is released by that step's COMMIT and on
     -- error, so a failed run cannot leak it.
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_check_constraint',
-            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)]);
+            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)],
+            i_statement_duration => l_settings.statement_duration);
 
     -- A same-named constraint of another kind would make add_check_constraint
     -- fail with a generic duplicate-object error; name the conflict instead.
@@ -82,6 +87,24 @@ BEGIN
                  i_constraint_name => i_constraint_name,
                  i_contype => 'c') AS s;
 
+    -- A NOT ENFORCED CHECK (PostgreSQL 18+) has the same contype but different
+    -- semantics; treat it as a definition mismatch instead of attempting to
+    -- validate it and surfacing a raw "cannot validate NOT ENFORCED constraint"
+    -- error on every re-run. to_jsonb keeps this body valid on PostgreSQL 17,
+    -- where conenforced does not exist.
+    IF l_constraint_oid IS NOT NULL
+        AND EXISTS (SELECT 1
+                    FROM pg_catalog.pg_constraint AS c
+                    WHERE c.oid = l_constraint_oid
+                      AND NOT coalesce(
+                            (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                            true)) THEN
+        RAISE EXCEPTION
+            'ddl_utils.ensure_check_constraint: constraint % already exists on %.% with a different definition (NOT ENFORCED)',
+            i_constraint_name, i_schema_name, i_table_name
+            USING ERRCODE = '42710';
+    END IF;
+
     -- Step 1: add the constraint as NOT VALID (instant; brief ACCESS
     -- EXCLUSIVE). Skipped when it already exists, which is how a re-run
     -- recovers after the add committed but validation did not.
@@ -100,9 +123,10 @@ BEGIN
         COMMIT;
     END IF;
 
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_check_constraint',
-            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)]);
+            i_keys => ARRAY [pg_catalog.format('%I.%I', i_schema_name, i_table_name)],
+            i_statement_duration => l_settings.statement_duration);
 
     -- The COMMIT released the lock. Re-resolve the relation and re-read the
     -- constraint so step 2 cannot inspect a dead relation or a constraint that
@@ -140,6 +164,18 @@ BEGIN
             USING ERRCODE = '42704';
     END IF;
 
+    IF EXISTS (SELECT 1
+               FROM pg_catalog.pg_constraint AS c
+               WHERE c.oid = l_constraint_oid
+                 AND NOT coalesce(
+                       (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                       true)) THEN
+        RAISE EXCEPTION
+            'ddl_utils.ensure_check_constraint: constraint % became NOT ENFORCED on %.% between steps',
+            i_constraint_name, i_schema_name, i_table_name
+            USING ERRCODE = '42710';
+    END IF;
+
     -- Step 2: validate the constraint, scanning under SHARE UPDATE EXCLUSIVE.
     IF NOT l_convalidated THEN
         PERFORM ddl_utils_lib.validate_constraint(
@@ -156,5 +192,9 @@ END;
 $$;
 
 COMMENT ON PROCEDURE ddl_utils.ensure_check_constraint IS
-    'Adds a CHECK constraint as NOT VALID and then validates it, committing '
-        'between steps. Call it outside a transaction block (autocommit).';
+    'Adds a CHECK constraint as NOT VALID (ACCESS EXCLUSIVE) and then validates '
+        'it (SHARE UPDATE EXCLUSIVE), committing between steps. On a partitioned '
+        'parent both steps recurse to every partition, each lock acquisition has '
+        'its own ddl_lock_timeout, and one attempt''s cumulative wait can reach '
+        'N * ddl_lock_timeout while holding the parent and earlier partitions. '
+        'Call it outside a transaction block (autocommit).';

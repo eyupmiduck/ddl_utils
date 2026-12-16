@@ -5,15 +5,20 @@
         xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.22.xsd">
 
     <!-- The changelog is deployed. Released schema changesets are frozen: do not
-         edit their id, SQL, rollback or attributes; add a new changeset for
-         schema work. Routine, procedure and trigger changesets use runOnChange
-         and their object files are edited in place. -->
+         edit their id, forward SQL or attributes; add a new changeset for
+         schema work. Rollback SQL may be corrected for privilege hardening
+         (for example to keep PUBLIC from re-gaining access); Liquibase
+         checksums cover the changes, not the rollback, so existing databases
+         are unaffected. Routine, procedure and trigger changesets use
+         runOnChange and their object files are edited in place. -->
 
-    <!-- No-op forward; its frozen rollback restores the database-wide default
-         PUBLIC privileges that 999-grant-privileges revoked. It runs before
-         008-restrict-default-privileges so the step-wise rollback sees its
-         baseline state; 008's rollback restores the same defaults after 999's
-         rollback in reverse order. -->
+    <!-- No-op forward and no-op rollback. The database-wide default PUBLIC
+         privileges restored when rolling back the changelog are owned by
+         008-restrict-default-privileges's rollback, paired with its forward
+         revoke; this parity changeset deliberately does not grant them again
+         because a partial rollback of the 999 changesets must not widen
+         privileges a sibling changelog (for example dml_utils) revoked for the
+         migration role. -->
     <changeSet id="999-default-privileges-parity" author="lee.horner" dbms="postgresql">
         <sqlFile path="sql_changes/999-default-privileges-parity.sql" relativeToChangelogFile="true"/>
         <rollback>
@@ -198,6 +203,17 @@
                  relativeToChangelogFile="true"/>
         <rollback>
             <sqlFile path="rollback/999-grant-privileges-for-lock-settings-health-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
+    <!-- Caller access for the bounded advisory-lock helper. -->
+    <changeSet id="999-grant-privileges-for-advisory-lock" author="lee.horner" dbms="postgresql"
+               runOnChange="true">
+        <sqlFile path="sql_changes/999-grant-privileges-for-advisory-lock.sql"
+                 relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="rollback/999-grant-privileges-for-advisory-lock-rollback.sql"
                      relativeToChangelogFile="true"/>
         </rollback>
     </changeSet>

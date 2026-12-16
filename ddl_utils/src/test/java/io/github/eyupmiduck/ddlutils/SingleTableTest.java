@@ -40,10 +40,11 @@ abstract class SingleTableTest extends PostgresTestBase {
     }
 
     /**
-     * Sets the target table's lock settings to a short budget and asserts each
-     * call gives up quickly while the table is locked. The table budget is far
-     * below the database default (30000 ms), so a wrapper that used the database
-     * defaults would retry for ~30 s instead of giving up.
+     * Sets the target table's lock settings to the distinct settings values and
+     * asserts each call gives up exactly within that budget while the table is
+     * locked. The distinct timeout, sleep and budget values make a swapped
+     * setting or a budget wired to the wrong field visible in the message and
+     * attempt count.
      *
      * @param wrapperCalls the wrapper calls expected to give up
      * @throws SQLException         if the competing connection cannot be opened
@@ -51,7 +52,8 @@ abstract class SingleTableTest extends PostgresTestBase {
      */
     protected void assertUsesTableLockSettings(Executable... wrapperCalls)
             throws SQLException, InterruptedException {
-        assertUsesTableLockSettings(100, 100, 300, 2000, wrapperCalls);
+        assertUsesTableLockSettings(DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                DISTINCT_STATEMENT_DURATION, DISTINCT_GIVE_UP_MILLIS, wrapperCalls);
     }
 
     /**
@@ -73,7 +75,8 @@ abstract class SingleTableTest extends PostgresTestBase {
         }
         setTableLockSettings(PUBLIC_SCHEMA, targetName, lockTimeout, sleepTime, statementDuration);
         for (Executable wrapperCall : wrapperCalls) {
-            assertGivesUpWhileTableLocked(targetName, giveUpMillis, wrapperCall);
+            assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + targetName, "ACCESS SHARE",
+                    lockTimeout, sleepTime, statementDuration, giveUpMillis, wrapperCall);
         }
     }
 

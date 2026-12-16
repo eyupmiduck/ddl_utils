@@ -13,8 +13,9 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.add_identity(
 AS
 $$
 DECLARE
-    l_sequence regclass;
-    l_max      bigint;
+    l_sequence              regclass;
+    l_max                   bigint;
+    l_previous_row_security text;
 BEGIN
     -- PostgreSQL truncates an over-long identifier with only a NOTICE, so the
     -- emitted column name could silently differ from the requested one.
@@ -76,9 +77,17 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
+    -- Do not let row-level security filter the max() scan. Under FORCE RLS the
+    -- owner's scan sees only policy-visible rows, which would position the
+    -- sequence below hidden ids; setting row_security off makes PostgreSQL
+    -- fail closed with 42501 when a policy would filter the query (and has no
+    -- effect when RLS is absent or the owner bypasses it).
+    l_previous_row_security := pg_catalog.current_setting('row_security');
+    PERFORM pg_catalog.set_config('row_security', 'off', true);
     EXECUTE pg_catalog.format('SELECT pg_catalog.max(%I)::bigint FROM %I.%I',
                               i_column_name, i_schema_name, i_table_name)
         INTO l_max;
+    PERFORM pg_catalog.set_config('row_security', l_previous_row_security, true);
     -- The identity sequence starts at 1 with MINVALUE 1. A zero or negative
     -- maximum cannot be passed to setval (it raises "out of bounds"), so treat
     -- it like the empty-table case and start at 1.
@@ -97,4 +106,6 @@ COMMENT ON FUNCTION ddl_utils_lib.add_identity IS
         'so generated values cannot collide. Requires READ COMMITTED isolation '
         '(READ UNCOMMITTED is treated as such); REPEATABLE READ/SERIALIZABLE '
         'raise 0A000. The max() scan runs under ACCESS EXCLUSIVE and is not '
-        'bounded by the lock settings.';
+        'bounded by the lock settings; it runs with row_security off, so under '
+        'FORCE ROW LEVEL SECURITY it fails closed with 42501 instead of '
+        'positioning the sequence below hidden rows.';

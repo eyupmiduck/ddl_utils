@@ -72,6 +72,13 @@ BEGIN
 END;
 $$;
 
+-- SECURITY DEFINER: PUBLIC must not be able to execute this routine.
+REVOKE EXECUTE ON FUNCTION ddl_utils.move_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text
+    ) FROM public;
+
 COMMENT ON FUNCTION ddl_utils.move_table_lock_settings IS
     'Moves a table''s lock settings to a new table name in one statement. A '
         'missing source row makes the move a no-op (nothing is inserted or '

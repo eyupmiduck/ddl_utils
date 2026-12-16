@@ -64,8 +64,8 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
      * A self-referencing key exercises the single-table branch of
      * {@code lock_foreign_key_tables}: the add step requests SHARE ROW
      * EXCLUSIVE on both sides, and the validate step requests SHARE UPDATE
-     * EXCLUSIVE on the source plus SHARE ROW EXCLUSIVE on the referenced side,
-     * which must escalate to one SHARE ROW EXCLUSIVE lock on the same table.
+     * EXCLUSIVE on the source plus ROW SHARE on the referenced side, which
+     * collapses to one SHARE UPDATE EXCLUSIVE lock on the same table.
      */
     @Test
     void addsAndValidatesSelfReferencingForeignKey() {
@@ -99,6 +99,200 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
                     "a call that gave up must not have created the foreign key");
         } finally {
             clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+    }
+
+    /**
+     * The validate step pre-locks only ROW SHARE on the referenced table, so a
+     * concurrent INSERT there succeeds while validation is in progress. A
+     * blocking SHARE lock on the source keeps step 2 waiting after it acquired
+     * the referenced pre-lock, making the observed lock mode deterministic.
+     */
+    @Test
+    void validateStepLocksReferencedTableInRowShareAndAllowsWrites() throws Exception {
+        assertTrue(relationOid(PUBLIC_SCHEMA + "." + REFERENCED)
+                        < relationOid(PUBLIC_SCHEMA + "." + TARGET),
+                "the referenced table must have the lower OID so it is pre-locked first");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT VALID");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 3000, 100, 10000);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, 3000, 100, 10000);
+
+        try (Connection holder = openTestConnection();
+             Connection worker = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + TARGET, "SHARE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + TARGET, "ShareLock", holderPid);
+
+            int workerPid = backendPid(worker);
+            ExecutorService pool = Executors.newSingleThreadExecutor();
+            try {
+                Future<Throwable> future = pool.submit(() -> {
+                    try {
+                        callEnsureForeignKey(worker, "fk_parent", "parent_id");
+                        return null;
+                    } catch (Throwable failure) {
+                        return failure;
+                    }
+                });
+
+                awaitWaitingOnRelation(workerPid, TARGET);
+
+                List<String> modes = dsl.fetch("""
+                        SELECT l.mode
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND n.nspname = ?
+                          AND c.relname = ?
+                          AND l.granted
+                        ORDER BY l.mode
+                        """, workerPid, PUBLIC_SCHEMA, REFERENCED).getValues(0, String.class);
+                assertTrue(modes.contains("RowShareLock"),
+                        () -> "validate should pre-lock the referenced table in ROW SHARE: " + modes);
+                assertTrue(modes.stream().noneMatch(mode -> List.of(
+                                        "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock")
+                                .contains(mode)),
+                        () -> "validate must not hold a write-blocking lock on the referenced table: " + modes);
+
+                try (Connection writer = openTestConnection()) {
+                    executeStatement(writer, "SET lock_timeout = '500ms'");
+                    assertDoesNotThrow(() -> executeStatement(writer,
+                                    "INSERT INTO " + PUBLIC_SCHEMA + "." + REFERENCED + " (id) VALUES (2)"),
+                            "a writer on the referenced table must succeed during validation");
+                }
+
+                holder.rollback();
+                Throwable failure = future.get(10, TimeUnit.SECONDS);
+                assertNull(failure, () -> "validate should finish after the blocker is released: " + failure);
+            } finally {
+                pool.shutdownNow();
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    private void awaitWaitingOnRelation(int pid, String table) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            Boolean waiting = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_locks l
+                        JOIN pg_class c ON c.oid = l.relation
+                        JOIN pg_namespace n ON n.oid = c.relnamespace
+                        WHERE l.pid = ?
+                          AND l.locktype = 'relation'
+                          AND n.nspname = ?
+                          AND c.relname = ?
+                          AND NOT l.granted
+                    )
+                    """, pid, PUBLIC_SCHEMA, table).get(0, Boolean.class);
+            if (Boolean.TRUE.equals(waiting)) {
+                return;
+            }
+            Thread.sleep(20);
+        }
+        fail("the worker did not wait on " + table);
+    }
+
+    /**
+     * Step 1 (add the NOT VALID foreign key) gives up with the distinct retry
+     * budget while the referenced table is locked with ACCESS EXCLUSIVE, leaves
+     * no constraint or relation lock behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(1);
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a call that gave up must not have created the foreign key");
+
+        callEnsureForeignKey("fk_parent");
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    /**
+     * Step 2 (validate the foreign key) gives up with the distinct retry budget
+     * while the referenced table is locked with ACCESS EXCLUSIVE, leaves the
+     * key NOT VALID with no relation lock left, and converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(2);
+
+        assertNotValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+
+        callEnsureForeignKey("fk_parent");
+        assertValidated(PUBLIC_SCHEMA, TARGET, "fk_parent");
+    }
+
+    private void runStepWithContention(int step) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureForeignKeyLockKey(PUBLIC_SCHEMA, TARGET, PUBLIC_SCHEMA, REFERENCED),
+                connection -> callEnsureForeignKey(connection, "fk_parent", "parent_id"))) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + REFERENCED,
+                        "ACCESS EXCLUSIVE");
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + REFERENCED,
+                        "AccessExclusiveLock", holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(TARGET, failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(),
+                        PUBLIC_SCHEMA + "." + TARGET,
+                        PUBLIC_SCHEMA + "." + REFERENCED);
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+    }
+
+    /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the source or referenced table.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long sourceOid = relationOid(PUBLIC_SCHEMA + "." + TARGET);
+        long referencedOid = relationOid(PUBLIC_SCHEMA + "." + REFERENCED);
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureForeignKey(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, TARGET, "fk_parent", new String[]{"parent_id"},
+                            PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation IN (?, ?) AND locktype = 'relation'
+                    )
+                    """, pid, sourceOid, referencedOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on either table");
+            transaction.rollback();
         }
     }
 
@@ -176,6 +370,42 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
+     * On PostgreSQL 18+, a same-named NOT ENFORCED foreign key is a different
+     * definition: the procedure raises 42710 before taking any table lock
+     * instead of failing at VALIDATE on every re-run.
+     */
+    @Test
+    void rejectsNotEnforcedForeignKeyOnPg18() throws Exception {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
+                + " ADD CONSTRAINT fk_parent FOREIGN KEY (parent_id) REFERENCES "
+                + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT ENFORCED");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        setTableLockSettings(PUBLIC_SCHEMA, REFERENCED, DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (Connection holder = openTestConnection()) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + TARGET, "ACCESS EXCLUSIVE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + TARGET, "AccessExclusiveLock", holderPid);
+
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> callEnsureForeignKey("fk_parent"));
+            assertEquals("42710", failure.sqlState());
+            assertTrue(failure.getMessage().contains("different definition"),
+                    () -> "the error should name the definition mismatch: " + failure.getMessage());
+            holder.rollback();
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            clearTableLockSettings(PUBLIC_SCHEMA, REFERENCED);
+        }
+        assertFalse(constraintValidated(PUBLIC_SCHEMA, TARGET, "fk_parent"));
+    }
+
+    /**
      * A same-named constraint of another type is not mistaken for the requested
      * foreign key, so the procedure fails loudly instead of silently skipping it.
      */
@@ -193,45 +423,40 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
-     * Reciprocal foreign keys on two tables serialize on the same advisory-lock
-     * slot, so concurrent calls do not deadlock in opposite table-lock order.
-     * Each worker runs with a server-side statement timeout and the test fails
-     * (cancelling every worker) rather than hanging if one does not finish.
+     * Reciprocal foreign keys on two tables use the same sorted advisory-lock
+     * key regardless of direction, so calls in opposite directions serialize
+     * instead of deadlocking in opposite table-lock order. The gate holds that
+     * exact key, verifies a reverse-direction call waits before creating
+     * anything, and then releases it to converge.
      */
     @Test
-    void reciprocalCallsDoNotDeadlock() throws Exception {
+    void reciprocalCallsSerializeOnSortedOperationLock() throws Exception {
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + REFERENCED + " ADD COLUMN target_id int");
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD CONSTRAINT target_id_key UNIQUE (id)");
+        long forwardKey = ensureForeignKeyLockKey(PUBLIC_SCHEMA, TARGET,
+                PUBLIC_SCHEMA, REFERENCED);
+        long reverseKey = ensureForeignKeyLockKey(PUBLIC_SCHEMA, REFERENCED,
+                PUBLIC_SCHEMA, TARGET);
+        assertEquals(forwardKey, reverseKey,
+                "the sorted pair key must be independent of the argument direction");
 
         try {
-            int callers = 2;
-            CyclicBarrier barrier = new CyclicBarrier(callers);
-            List<Callable<Void>> tasks = new ArrayList<>();
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureForeignKey(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, TARGET, "fk_forward", new String[]{"parent_id"},
-                            PUBLIC_SCHEMA, REFERENCED, new String[]{"id"});
-                }
-                return null;
-            });
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureForeignKey(
+            try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                    () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                    forwardKey,
+                    connection -> Routines.ensureForeignKey(
                             DSL.using(connection, SQLDialect.POSTGRES).configuration(),
                             PUBLIC_SCHEMA, REFERENCED, "fk_reverse", new String[]{"target_id"},
-                            PUBLIC_SCHEMA, TARGET, new String[]{"id"});
-                }
-                return null;
-            });
-
-            runConcurrently(callers, tasks);
-
-            assertValidated(PUBLIC_SCHEMA, TARGET, "fk_forward");
+                            PUBLIC_SCHEMA, TARGET, new String[]{"id"}))) {
+                assertFalse(constraintExists(PUBLIC_SCHEMA, REFERENCED, "fk_reverse"),
+                        "the reciprocal call must not create a constraint while the key is held");
+                Throwable failure = gate.resume();
+                assertNull(failure, () -> "the serialized reciprocal call should succeed: " + failure);
+            }
             assertValidated(PUBLIC_SCHEMA, REFERENCED, "fk_reverse");
+
+            callEnsureForeignKey("fk_forward");
+            assertValidated(PUBLIC_SCHEMA, TARGET, "fk_forward");
         } finally {
             // TARGET is dropped before REFERENCED by the class teardown, so the
             // reverse key must not be left depending on TARGET.

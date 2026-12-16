@@ -19,7 +19,12 @@ DECLARE
     l_constraint_oid      oid;
     l_existing_definition text;
     l_column_name         text;
+    l_relkind             text;
 BEGIN
+    -- Fail immediately, before any lock or advisory lock, when called inside an
+    -- explicit transaction block (2D000). In the supported autocommit CALL this
+    -- is a harmless commit boundary for the implicit transaction.
+    COMMIT;
     -- PostgreSQL truncates an identifier to NAMEDATALEN - 1 bytes with only a
     -- NOTICE. The catalog guards below compare conname with the untruncated
     -- argument, so an over-long name would be added under a truncated name,
@@ -79,6 +84,22 @@ BEGIN
             i_context => 'ddl_utils.ensure_foreign_key',
             i_relation_label => 'table');
 
+    -- PostgreSQL supports NOT VALID foreign keys on a partitioned source only
+    -- from version 18. Fail before the advisory lock or any table lock on 17
+    -- and earlier, with a clear feature-not-supported error.
+    IF pg_catalog.current_setting('server_version_num')::integer < 180000 THEN
+        SELECT c.relkind::text
+        INTO l_relkind
+        FROM pg_catalog.pg_class AS c
+        WHERE c.oid = l_relation;
+        IF l_relkind = 'p' THEN
+            RAISE EXCEPTION
+                'ddl_utils.ensure_foreign_key: cannot add a NOT VALID foreign key to partitioned table %.% before PostgreSQL 18',
+                i_schema_name, i_table_name
+                USING ERRCODE = '0A000';
+        END IF;
+    END IF;
+
     -- The definitions are compared as a column mapping, which only makes sense
     -- for equal-length lists; reject mismatched lengths up front instead of
     -- silently dropping the surplus when they are zipped.
@@ -106,12 +127,14 @@ BEGIN
     -- opposite order and deadlock. operation_lock_key sorts the keys, so both
     -- directions use the same lock. The lock is released by each step's COMMIT
     -- and on error, and step 2 re-takes it after step 1's COMMIT.
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_foreign_key',
             i_keys => ARRAY [
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                 pg_catalog.format('%I.%I', i_referenced_schema_name, i_referenced_table_name)
-                ]);
+                ],
+            i_statement_duration => LEAST(l_settings.statement_duration,
+                                          l_referenced_settings.statement_duration));
 
     l_referenced_relation := ddl_utils_lib.resolve_table_relation(
             i_schema_name => i_referenced_schema_name,
@@ -237,12 +260,14 @@ BEGIN
         COMMIT;
     END IF;
 
-    PERFORM ddl_utils_lib.acquire_operation_lock(
+    PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
             i_context => 'ddl_utils.ensure_foreign_key',
             i_keys => ARRAY [
                 pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                 pg_catalog.format('%I.%I', i_referenced_schema_name, i_referenced_table_name)
-                ]);
+                ],
+            i_statement_duration => LEAST(l_settings.statement_duration,
+                                          l_referenced_settings.statement_duration));
 
     -- The COMMIT released the lock, so re-resolve both relations and re-verify
     -- the constraint before validating it. External DDL is not blocked by the
@@ -297,9 +322,10 @@ BEGIN
     END IF;
 
     -- Step 2: validate the constraint, scanning under SHARE UPDATE EXCLUSIVE.
-    -- Validating a foreign key also takes SHARE ROW EXCLUSIVE on the referenced
-    -- table, so pre-lock both with each table's own settings: the source lock
-    -- does not block DML, while the referenced lock matches what VALIDATE takes.
+    -- Validating a foreign key also takes ROW SHARE on the referenced table
+    -- (which does not block DML), so pre-lock both with each table's own
+    -- settings: the source lock does not block DML, while the referenced lock
+    -- matches what VALIDATE takes.
     IF EXISTS (SELECT 1
                FROM pg_catalog.pg_constraint AS c
                WHERE c.oid = l_constraint_oid
@@ -313,7 +339,7 @@ BEGIN
                 i_statement_duration => l_settings.statement_duration,
                 i_referenced_schema_name => i_referenced_schema_name,
                 i_referenced_table_name => i_referenced_table_name,
-                i_referenced_lock_mode => 'share row exclusive',
+                i_referenced_lock_mode => 'row share',
                 i_referenced_ddl_lock_timeout => l_referenced_settings.ddl_lock_timeout,
                 i_referenced_sleep_time => l_referenced_settings.sleep_time,
                 i_referenced_statement_duration => l_referenced_settings.statement_duration
@@ -335,6 +361,10 @@ $$;
 COMMENT ON PROCEDURE ddl_utils.ensure_foreign_key IS
     'Adds a foreign key as NOT VALID and then validates it, committing between '
         'steps. The add and validate steps pre-lock both tables with each '
-        'table''s own settings. The referenced columns must be covered by a '
-        'unique index or constraint. Call it outside a transaction block '
-        '(autocommit).';
+        'table''s own settings. On a partitioned source (PostgreSQL 18+) each '
+        'partition lock acquisition has its own ddl_lock_timeout, so one '
+        'attempt''s cumulative wait can reach N * ddl_lock_timeout while holding '
+        'the parent and earlier partitions; a partitioned source is rejected '
+        'with 0A000 before PostgreSQL 18. The referenced columns must be '
+        'covered by a unique index or constraint. Call it outside a transaction '
+        'block (autocommit).';

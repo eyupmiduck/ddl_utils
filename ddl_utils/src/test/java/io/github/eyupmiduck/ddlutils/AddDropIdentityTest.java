@@ -81,6 +81,34 @@ class AddDropIdentityTest extends SingleTableTest {
     }
 
     /**
+     * Under FORCE ROW LEVEL SECURITY a policy-visible max() would start the
+     * sequence below hidden ids. The scan runs with row_security off and fails
+     * closed with 42501, leaving the column without an identity rather than
+     * silently setting a low sequence.
+     */
+    @Test
+    void addIdentityFailsClosedUnderForcedRowLevelSecurity() {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD COLUMN tenant text NOT NULL DEFAULT 'a'");
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target()
+                + " (id, note, tenant) VALUES (1, 'a', 'a'), (500, 'b', 'b')");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ENABLE ROW LEVEL SECURITY");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " FORCE ROW LEVEL SECURITY");
+        dsl.execute("CREATE POLICY tenant_policy ON " + PUBLIC_SCHEMA + "." + target()
+                + " USING (tenant = current_setting('app.tenant', true))");
+        dsl.execute("SET app.tenant = 'a'");
+        try {
+            assertSqlState("42501", () -> addIdentity("id", "BY DEFAULT"));
+            assertEquals("", columnIdentity(PUBLIC_SCHEMA, target(), "id"),
+                    "the failed call must not leave an identity sequence behind");
+        } finally {
+            dsl.execute("RESET app.tenant");
+        }
+    }
+
+    /**
      * The routine emits the built-in upper(), not a search_path-shadowing
      * function, so a caller cannot change the generated-mode keyword.
      */

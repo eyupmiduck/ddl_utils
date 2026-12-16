@@ -3,7 +3,7 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.has_top_level_comma(
 )
     RETURNS boolean
     LANGUAGE plpgsql
-    IMMUTABLE
+    STABLE
     SECURITY INVOKER
 AS
 $func$
@@ -14,7 +14,8 @@ BEGIN
         RETURN false;
     END IF;
 
-    -- The token scanner is shared with the alter_table fragment guard.
+    -- The token scanner is shared with the alter_table fragment guard. It
+    -- depends on standard_conforming_strings, so this wrapper is STABLE too.
     RETURN ddl_utils_lib.has_unquoted_token(
             i_value => i_value,
             i_tokens => ARRAY [','],
@@ -26,4 +27,5 @@ $func$;
 COMMENT ON FUNCTION ddl_utils_lib.has_top_level_comma IS
     'Returns whether a value contains a comma outside parentheses, brackets, '
         'braces, string/dollar-quoted literals, quoted identifiers or comments. '
-        'A NULL value returns false.';
+        'String lexing depends on standard_conforming_strings. A NULL value '
+        'returns false.';

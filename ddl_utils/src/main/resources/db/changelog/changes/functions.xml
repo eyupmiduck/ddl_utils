@@ -650,6 +650,16 @@
         </rollback>
     </changeSet>
 
+    <changeSet id="function-ddl_utils_lib.acquire_operation_lock_with_settings" author="lee.horner"
+               dbms="postgresql" runOnChange="true">
+        <createProcedure path="functions/ddl_utils_lib/acquire_operation_lock_with_settings.sql"
+                         relativeToChangelogFile="true"/>
+        <rollback>
+            <sqlFile path="functions-rollback/ddl_utils_lib/acquire_operation_lock_with_settings-rollback.sql"
+                     relativeToChangelogFile="true"/>
+        </rollback>
+    </changeSet>
+
     <changeSet id="function-ddl_utils_lib.table_lock_settings" author="lee.horner" dbms="postgresql"
                runOnChange="true">
         <createProcedure path="functions/ddl_utils_lib/table_lock_settings.sql" relativeToChangelogFile="true"/>

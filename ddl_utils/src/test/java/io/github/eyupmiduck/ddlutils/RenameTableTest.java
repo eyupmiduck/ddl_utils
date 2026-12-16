@@ -1,10 +1,16 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
 import org.jooq.Record;
+import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+
+import java.sql.Connection;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,6 +23,7 @@ class RenameTableTest extends PostgresTestBase {
 
     private static final String TARGET = "rename_table_target";
     private static final String NEW_NAME = "rename_table_renamed";
+    private static final String SWAP_NEW = "rename_table_swap_new";
     private static final String NAME_AT_LIMIT = "n".repeat(63);
 
     @BeforeEach
@@ -28,9 +35,11 @@ class RenameTableTest extends PostgresTestBase {
     void cleanUp() {
         clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
         clearTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
+        clearTableLockSettings(PUBLIC_SCHEMA, SWAP_NEW);
         clearTableLockSettings(PUBLIC_SCHEMA, NAME_AT_LIMIT);
         dropTestTable(TARGET);
         dropTestTable(NEW_NAME);
+        dropTestTable(SWAP_NEW);
         dropTestTable(NAME_AT_LIMIT);
     }
 
@@ -112,6 +121,92 @@ class RenameTableTest extends PostgresTestBase {
         Record settings = getTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
         assertNotNull(settings);
         assertLockSettings(settings, 100, 200, 300);
+    }
+
+    /**
+     * A rename-swap moves the tuned settings with the retired table name:
+     * after orders -> orders_old and orders_new -> orders, the live orders name
+     * falls back to the database defaults while orders_old keeps the override.
+     * This pins the documented behaviour (the settings are keyed by name).
+     */
+    @Test
+    void renameSwapLeavesTheLiveNameOnDatabaseDefaults() {
+        createTestTable(SWAP_NEW, "id int");
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 10, 20, 30);
+
+        io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                dsl.configuration(), PUBLIC_SCHEMA, TARGET, NEW_NAME);
+        io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                dsl.configuration(), PUBLIC_SCHEMA, SWAP_NEW, TARGET);
+
+        assertTrue(tableExists(TARGET));
+        assertTrue(tableExists(NEW_NAME));
+        assertNull(getTableLockSettings(PUBLIC_SCHEMA, TARGET),
+                "the live name must not inherit the retired table's override");
+        Record retired = getTableLockSettings(PUBLIC_SCHEMA, NEW_NAME);
+        assertNotNull(retired);
+        assertLockSettings(retired, 10, 20, 30);
+        Record explained = dsl.fetchOne(
+                "SELECT source FROM ddl_utils.explain_lock_settings(?, ?)", PUBLIC_SCHEMA, TARGET);
+        assertEquals("database", explained.get("source", String.class));
+    }
+
+    /**
+     * The settings-row move is bounded by the table's ddl_lock_timeout: while
+     * another transaction holds the row lock, the wrapper fails with 55P03
+     * within that timeout and the table rename is rolled back, leaving both
+     * the table name and its settings row unchanged.
+     */
+    @Test
+    void rejectsRenameWhenSettingsRowIsLocked() throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 150, 40, 5000);
+        try (Connection locker = openOwnerConnection()) {
+            locker.setAutoCommit(false);
+            DSL.using(locker, SQLDialect.POSTGRES).execute(
+                    "UPDATE ddl_utils.table_lock_settings SET ddl_lock_timeout = ddl_lock_timeout "
+                            + "WHERE schema_name = ? AND table_name = ?",
+                    PUBLIC_SCHEMA, TARGET);
+            dsl.execute("SET lock_timeout = '3s'");
+
+            long started = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                            dsl.configuration(), PUBLIC_SCHEMA, TARGET, NEW_NAME));
+            long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            assertTrue(elapsed >= 140,
+                    () -> "the settings move should have waited for the table's 150 ms timeout, "
+                            + "not the 100 ms database default: " + elapsed + " ms");
+            assertTrue(elapsed < 1500,
+                    () -> "the settings move must use the table lock_timeout, not the table's "
+                            + "5000 ms statement_duration or the caller's 3 s: " + elapsed + " ms");
+            assertTrue(tableExists(TARGET), "a failed settings move must roll the rename back");
+            assertFalse(tableExists(NEW_NAME));
+            Record settings = getTableLockSettings(PUBLIC_SCHEMA, TARGET);
+            assertNotNull(settings, "the original name must keep its settings row");
+            assertLockSettings(settings, 150, 40, 5000);
+            locker.rollback();
+        } finally {
+            dsl.execute("RESET lock_timeout");
+        }
+    }
+
+    /**
+     * A successful wrapper rename restores the caller's lock_timeout instead of
+     * leaking the table's timeout into the rest of the caller's transaction.
+     */
+    @Test
+    void restoresCallerLockTimeoutAfterMovingSettings() {
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL lock_timeout = '7s'");
+            io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
+                    tx.configuration(), PUBLIC_SCHEMA, TARGET, NEW_NAME);
+            assertEquals("7s", tx.fetchOne("SELECT current_setting('lock_timeout')").get(0, String.class));
+        });
+        assertFalse(tableExists(TARGET));
+        assertTrue(tableExists(NEW_NAME));
     }
 
     /**

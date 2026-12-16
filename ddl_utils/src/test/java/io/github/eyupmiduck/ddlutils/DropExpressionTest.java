@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -39,6 +40,35 @@ class DropExpressionTest extends SingleTableTest {
     @Test
     void rejectsNonGeneratedColumn() {
         assertSqlState("55000", () -> dropExpression("a"));
+    }
+
+    /**
+     * On PostgreSQL 18+, a virtual generated column (GENERATED ALWAYS AS
+     * without STORED) cannot drop its expression: the helper reports a
+     * controlled 0A000 rather than the raw server error, and leaves the column
+     * generated.
+     */
+    @Test
+    void rejectsVirtualGeneratedColumnOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD COLUMN virtual_b int GENERATED ALWAYS AS (a * 2)");
+
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> dropExpression("virtual_b"));
+        assertEquals("0A000", failure.sqlState(),
+                () -> "expected the controlled 0A000, got: " + failure.getMessage());
+        assertTrue(failure.getMessage() != null
+                        && failure.getMessage().contains("ddl_utils_lib.drop_expression: column virtual_b")
+                        && failure.getMessage().contains("virtual"),
+                () -> "the raw server error must be replaced by the helper's context: "
+                        + failure.getMessage());
+        assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "virtual_b"));
+        assertTrue(isGenerated(PUBLIC_SCHEMA, target(), "virtual_b"));
     }
 
     /**

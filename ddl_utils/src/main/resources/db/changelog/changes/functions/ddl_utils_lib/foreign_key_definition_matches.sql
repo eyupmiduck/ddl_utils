@@ -46,6 +46,16 @@ BEGIN
                            AND c.confmatchtype = 's'
                            AND NOT c.condeferrable
                            AND NOT c.condeferred
+                           -- PostgreSQL 18 adds conenforced and conperiod. Read
+                           -- them through to_jsonb so the same body runs on 17
+                           -- (where the keys are absent) and 18+: a NOT ENFORCED
+                           -- or temporal FK is a different definition.
+                           AND coalesce(
+                                 (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                                 true)
+                           AND NOT coalesce(
+                                 (pg_catalog.to_jsonb(c) ->> 'conperiod')::boolean,
+                                 false)
                            AND NOT EXISTS (WITH stored AS (SELECT sa.attname AS source_name,
                                                                   ra.attname AS referenced_name
                                                            FROM pg_catalog.generate_subscripts(c.conkey, 1) AS s(i)
@@ -82,5 +92,7 @@ $$;
 COMMENT ON FUNCTION ddl_utils_lib.foreign_key_definition_matches IS
     'Returns whether a foreign key matches the requested referenced relation and '
         'source -> referenced column mapping, with PostgreSQL''s default actions, '
-        'match type and deferrability. Names longer than 63 bytes raise 23514 '
-        'through ddl_utils.identifier instead of being truncated.';
+        'match type, deferrability, enforcement and non-temporal semantics '
+        '(PostgreSQL 18 conenforced/conperiod are read version-tolerantly via '
+        'to_jsonb). Names longer than 63 bytes raise 23514 through '
+        'ddl_utils.identifier instead of being truncated.';

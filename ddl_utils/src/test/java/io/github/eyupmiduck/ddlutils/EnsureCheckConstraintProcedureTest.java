@@ -7,9 +7,6 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -42,6 +39,59 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
         assertValidated(PUBLIC_SCHEMA, target(), "positive");
         assertSqlState("23514",
                 () -> dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (value) VALUES (-1)"));
+    }
+
+    /**
+     * On PostgreSQL 18+ a column's NOT NULL constraint is auto-named
+     * {@code <table>_<column>_not_null} in pg_constraint, so a request for a
+     * CHECK with that conventional name collides (42710); on PostgreSQL 17 the
+     * same call adds and validates the CHECK.
+     */
+    @Test
+    void handlesConstraintNameCollidingWithCataloguedNotNullOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target() + " ADD COLUMN c text NOT NULL");
+        String name = target() + "_c_not_null";
+
+        if (version != null && version >= 180000) {
+            assertSqlState("42710", () -> callEnsureCheckConstraint(name, "c IS NOT NULL"));
+        } else {
+            callEnsureCheckConstraint(name, "c IS NOT NULL");
+            assertValidated(PUBLIC_SCHEMA, target(), name);
+        }
+    }
+
+    /**
+     * On PostgreSQL 18+, a same-named NOT ENFORCED CHECK is a different
+     * definition: the procedure raises 42710 before taking any table lock
+     * instead of trying to validate it on every re-run.
+     */
+    @Test
+    void rejectsNotEnforcedCheckOnPg18() throws Exception {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT not_enforced CHECK (value > 0) NOT ENFORCED");
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (Connection holder = openTestConnection()) {
+            int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), "ACCESS EXCLUSIVE");
+            awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), "AccessExclusiveLock", holderPid);
+
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> callEnsureCheckConstraint("not_enforced", "value > 0"));
+            assertEquals("42710", failure.sqlState());
+            assertTrue(failure.getMessage().contains("NOT ENFORCED"),
+                    () -> "the error should explain the enforcement mismatch: " + failure.getMessage());
+            holder.rollback();
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+        assertFalse(constraintValidated(PUBLIC_SCHEMA, target(), "not_enforced"));
     }
 
     /**
@@ -108,6 +158,91 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
                 dsl.configuration(), "s".repeat(64), target(), "c", "value > 0"));
         assertSqlState("22023", () -> Routines.ensureCheckConstraint(
                 dsl.configuration(), PUBLIC_SCHEMA, "t".repeat(64), "c", "value > 0"));
+    }
+
+    /**
+     * Step 1 (add the NOT VALID CHECK) gives up with the table's distinct
+     * retry budget under ACCESS SHARE contention, leaves no constraint or lock
+     * behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(1, "ACCESS SHARE", "AccessShareLock");
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, target(), "positive"),
+                "a call that gave up must not have created the constraint");
+
+        callEnsureCheckConstraint("positive", "value > 0");
+        assertValidated(PUBLIC_SCHEMA, target(), "positive");
+    }
+
+    /**
+     * Step 2 (validate the CHECK) gives up under SHARE UPDATE EXCLUSIVE
+     * contention, keeps the committed NOT VALID constraint, leaves no lock,
+     * and converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        runStepWithContention(2, "SHARE UPDATE EXCLUSIVE", "ShareUpdateExclusiveLock");
+
+        assertNotValidated(PUBLIC_SCHEMA, target(), "positive");
+
+        callEnsureCheckConstraint("positive", "value > 0");
+        assertValidated(PUBLIC_SCHEMA, target(), "positive");
+    }
+
+    private void runStepWithContention(int step, String lockMode, String pgLockMode) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureCheckConstraintLockKey(PUBLIC_SCHEMA, target()),
+                connection -> callEnsureCheckConstraint(connection, "positive", "value > 0"))) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), lockMode);
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), pgLockMode, holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(target(), failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(), PUBLIC_SCHEMA + "." + target());
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+    }
+
+    /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the target.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long tableOid = relationOid(PUBLIC_SCHEMA + "." + target());
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureCheckConstraint(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, target(), "positive", "value > 0"));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation = ? AND locktype = 'relation'
+                    )
+                    """, pid, tableOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on the target");
+            transaction.rollback();
+        }
     }
 
     /**
@@ -198,30 +333,25 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
     }
 
     /**
-     * Two concurrent calls for the same constraint are serialized by the
-     * procedure's transaction-scoped advisory lock, so both succeed instead of
-     * one failing with duplicate_object. Each worker runs with a server-side
-     * statement timeout, and a worker that does not finish is cancelled rather
-     * than hanging the build.
+     * The procedure is serialized by its transaction-scoped advisory lock: a
+     * call started while another session holds that key waits before creating
+     * the constraint (the gate verifies it is blocked on the key), then
+     * succeeds once the key is released.
      */
     @Test
     void concurrentCallsAreSerialized() throws Exception {
-        int callers = 2;
-        CyclicBarrier barrier = new CyclicBarrier(callers);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int i = 0; i < callers; i++) {
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureCheckConstraint(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, target(), "positive", "value > 0");
-                }
-                return null;
-            });
-        }
+        long key = ensureCheckConstraintLockKey(PUBLIC_SCHEMA, target());
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                connection -> callEnsureCheckConstraint(connection, "positive", "value > 0"))) {
+            assertFalse(constraintExists(PUBLIC_SCHEMA, target(), "positive"),
+                    "the call must not create the constraint while the advisory key is held");
 
-        runConcurrently(callers, tasks);
+            Throwable failure = gate.resume();
+            assertNull(failure, () -> "the serialized call should succeed after the key is released: "
+                    + failure);
+        }
 
         assertValidated(PUBLIC_SCHEMA, target(), "positive");
     }
@@ -239,37 +369,6 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
         assertEquals("42P01", failure.sqlState());
         assertTrue(failure.getMessage().contains("ensure_check_constraint: table"),
                 () -> "the message should name the missing table: " + failure.getMessage());
-    }
-
-    /**
-     * Runs the tasks on a fixed pool and waits at most 30 s for each, cancelling
-     * every worker on timeout and always shutting the pool down, so a blocked
-     * procedure cannot hang the build.
-     *
-     * @param workers the pool size
-     * @param tasks   the worker tasks
-     * @throws Exception the first worker failure, or the timeout failure
-     */
-    private void runConcurrently(int workers, List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent ensure_check_constraint call did not finish within 30 s", e);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
     }
 
     private void callEnsureCheckConstraint(String name, String expression) {

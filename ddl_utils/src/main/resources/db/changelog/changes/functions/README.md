@@ -48,13 +48,24 @@ partition. The top-level
 has the same table with the full rationale. The routines deliberately never set
 `statement_timeout`: callers that need a hard execution cap set it themselves.
 
-| Call                                                   | Lock held after acquisition                                                                                 | Why                                                                                                                                                                                                                |
-|--------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                       |
-| `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.  |
-| `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                |
-| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `SHARE ROW EXCLUSIVE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on the altered table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table with that table's settings.                     |
-| any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](../procedures/README.md) for the procedure details. |
+On a partitioned parent the recursion locks the parent and every partition one
+at a time. Each lock acquisition gets its own `ddl_lock_timeout`; while an
+attempt waits on partition *k* it already holds the parent and earlier
+partitions, so one attempt's wait can be up to *N* × `ddl_lock_timeout` and
+exceed both the per-attempt timeout and the `statement_duration` retry budget (checked only after an attempt fails).
+`VALIDATE CONSTRAINT` takes `SHARE
+UPDATE EXCLUSIVE` on the parent and each partition (plus `ROW SHARE` on the
+referenced table for a foreign key), not `ACCESS EXCLUSIVE`; the table
+operations listed above take `ACCESS EXCLUSIVE` on each partition. Adding a
+foreign key with a partitioned source requires PostgreSQL 18+.
+
+| Call                                                                                              | Lock held after acquisition                                                                         | Why                                                                                                                                                                                                                                                                                                                                          |
+|---------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `add_identity`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                     | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                                                                                                                                                 |
+| `set_not_null`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                     | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.                                                                                                                            |
+| `add_column` and `add_columns` with a volatile default or a constrained / volatile-default domain | `ACCESS EXCLUSIVE` on the table                                                                     | A volatile default (`random()`, `nextval()`) rewrites every row. On PostgreSQL 17–19, adding a column whose type is a domain with CHECK/NOT NULL constraints or a volatile domain default also rewrites every row even when `i_default_value` is omitted. A non-volatile default (`now()`) is stored as a fast default and does not rewrite. |
+| `validate_constraint`                                                                             | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key   | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                                                                                     |
+| any of the above on a partitioned parent                                                          | Per-partition locks as the operation requires (see [procedures/README.md](../procedures/README.md)) | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+.                                         |
 
 ## `ddl_utils`
 
@@ -185,10 +196,15 @@ i_statement_duration ddl_utils.non_negative_integer
 RETURNS text[]
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Returns human-readable warnings for zero or
+`STABLE`, `SECURITY INVOKER`. Returns human-readable warnings for zero or
 overshooting timings (disabled lock timeout, busy-wait, no retry, timeout larger
-than the retry budget). Zero values remain valid; the function never rejects
-them.
+than the retry budget). It also warns when a non-zero `ddl_lock_timeout` is
+below the server's current `deadlock_timeout` (read from `pg_settings`): such
+attempts time out before PostgreSQL's deadlock check or autovacuum cancellation
+can run. It also warns when `ddl_lock_timeout` exceeds 2000 ms, because a
+queued `ACCESS EXCLUSIVE` can block the table for up to that long on every
+attempt. Settings still have no upper CHECK bound; the function never rejects
+them. Zero values remain valid.
 
 ### `ddl_utils.explain_lock_settings(i_schema_name, i_table_name)`
 
@@ -397,9 +413,11 @@ attaches a pre-built unique index.
 
 Lock-aware wrapper over `ddl_utils_lib.add_primary_key_using_index_if_absent`;
 attaches the primary key when absent and no-ops when a same-named primary key
-already exists (the first attach renames the index to the constraint name). A
-same-named constraint of another kind, or an index already backing another
-constraint when creating, fails with `42710`.
+already exists and the requested index name no longer resolves (the first
+attach renames the index to the constraint name) or resolves to the
+constraint's backing index. A same-named constraint of another kind, a
+requested index name that resolves to a different live index, or an index
+already backing another constraint when creating, fails with `42710`.
 
 ###
 
@@ -412,7 +430,17 @@ constraint equivalent of the primary-key convergence helper.
 ### `ddl_utils.rename_table(i_schema_name, i_table_name, i_new_table_name)`
 
 Lock-aware wrapper over `ddl_utils_lib.rename_table`; also moves the table's
-lock-settings row to the new name.
+lock-settings row to the new name. The move runs under the table's
+`ddl_lock_timeout`, so a contended settings row fails closed with `55P03`
+within that timeout and rolls the rename back instead of holding `ACCESS
+EXCLUSIVE` while waiting without bound.
+
+The settings row is keyed by the literal table name and travels with the
+renamed table. In a rename-swap (for example `orders` -> `orders_old`, then
+`orders_new` -> `orders`), the tuned override ends up on the retired name and
+the live `orders` name falls back to the schema/database defaults; re-apply the
+override to the live name after a swap, or avoid the swap and create the new
+table under a fresh name first.
 
 `ddl_utils.add_check_constraint`, `add_foreign_key`, `drop_constraint`,
 `rename_constraint`, `add_primary_key_using_index`,
@@ -426,9 +454,10 @@ both the referencing and referenced tables' lock settings and pre-locks both in
 a deterministic order. The two `*_using_index` helpers attach a pre-built
 unique index (`CREATE UNIQUE INDEX CONCURRENTLY`), which is metadata-only when
 the index is valid. `ddl_utils.rename_table` also moves the table's lock
-settings to the new name in one statement (`ddl_utils.move_table_lock_settings`);
-a missing source row makes that move a no-op (a destination row is left
-untouched), while an existing destination row is replaced with a `NOTICE`.
+settings to the new name in one statement (`ddl_utils.move_table_lock_settings`)
+under the table's `ddl_lock_timeout`; a missing source row makes that move a
+no-op (a destination row is left untouched), while an existing destination row
+is replaced with a `NOTICE`.
 
 ## `ddl_utils_lib`
 
@@ -471,12 +500,28 @@ RETURNS void
 `alter_table` or `lock_foreign_key_tables` with a bounded per-attempt
 `lock_timeout` and the retry budget `i_statement_duration`, restoring the
 caller's `lock_timeout` on success. It is the only routine that executes
-dynamic SQL. The budget bounds lock acquisition only; once the statement has
+caller-influenced statement text (the statement built by `alter_table` or
+`lock_foreign_key_tables`); `add_identity` also uses `EXECUTE` for its own
+catalog-built `max()` scan with `%I`-quoted identifiers, never caller SQL. The
+budget bounds lock acquisition only; once the statement has
 its locks it may run for as long as it needs. While it runs, it sets the
 session's `application_name` to `ddl_utils:<context>` (truncated to 63 bytes)
 so the operation is visible in `pg_stat_activity`, and restores the caller's
 value on success. `i_context` prefixes the `55P03` error, which also reports
-the attempt count and elapsed time as well as the retry budget.
+the attempt count and elapsed time as well as the retry budget. `DETAIL` keeps
+the last attempt's original server error (so a lock timeout on a referenced
+table or partition is not hidden), and `HINT` points to
+`pg_blocking_pids(pg_backend_pid())` and `ddl_utils.explain_lock_settings()`.
+`alter_table` builds its context as "could not acquire the locks for ALTER
+TABLE schema.table".
+
+If the caller's transaction already holds a granted strong relation lock (`ShareUpdateExclusiveLock` or stronger) on a
+non-system relation — for example
+from an earlier helper in the same explicit transaction — the runner makes a
+single attempt instead of retrying, so earlier locks are not held through
+retry sleeps; the `HINT` says so. Use one lock-aware call per transaction (or
+`runInTransaction="false"` per Liquibase changeset) to keep the normal retry
+behaviour.
 
 ### `ddl_utils_lib.has_unquoted_token(i_value, i_tokens, i_top_level_only)`
 
@@ -487,11 +532,17 @@ i_top_level_only ddl_utils.non_null_boolean
 RETURNS boolean
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. True when the value contains one of the tokens
+`STABLE`, `SECURITY INVOKER`. True when the value contains one of the tokens
 in code (outside parentheses-nested groups, strings, quoted identifiers,
-dollar-quoted literals and comments), optionally only at bracket depth 0. The
-scanner is shared by `alter_table`'s statement-separator guard and
-`has_top_level_comma`. A NULL value returns false.
+dollar-quoted literals and comments), optionally only at bracket depth 0. A
+dollar-quote tag only opens at a token boundary: a `$` following an
+identifier-continuation character is part of the identifier (for example
+`a$q$`), not a dollar-quote opener. Ordinary string lexing honors the session's
+`standard_conforming_strings` setting: when it is `off`, a backslash escapes
+the next character (E-strings always treat a backslash as an escape), so the
+function is `STABLE` rather than `IMMUTABLE`. The scanner is shared by
+`alter_table`'s statement-separator guard and `has_top_level_comma`. A NULL
+value returns false.
 
 ### `ddl_utils_lib.has_top_level_comma(i_value)`
 
@@ -500,9 +551,12 @@ i_value text
 RETURNS boolean
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. True when the value contains a comma outside
-parentheses, brackets or a string literal. Used to reject defaults that could
-append DDL clauses.
+`STABLE`, `SECURITY INVOKER`. True when the value contains a comma outside
+parentheses, brackets or a string literal. It uses the same lexical scanner as
+`has_unquoted_token`, so a `$` following an identifier-continuation character
+is part of the identifier rather than a dollar-quote opener, and its string
+lexing follows `standard_conforming_strings`; that dependency makes it
+`STABLE`. Used to reject defaults that could append DDL clauses.
 
 ### `ddl_utils_lib.assert_one_based(i_values, i_context)`
 
@@ -571,10 +625,12 @@ i_context ddl_utils.non_null_text
 RETURNS void
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Raises `22023` when the value contains a
-top-level comma (one that could append another `ALTER TABLE` action). A NULL
-value means "no `DEFAULT` clause" and returns without error. Used by
-`add_check_constraint`, `add_columns` and `set_column_default`.
+`STABLE`, `SECURITY INVOKER`. Raises `22023` when the value contains a
+top-level comma (one that could append another `ALTER TABLE` action). It uses
+`has_top_level_comma`'s lexical rules, including identifier suffix dollar
+signs and the `standard_conforming_strings` dependency; it is `STABLE` for
+that reason. A NULL value means "no `DEFAULT` clause" and returns without
+error. Used by `add_check_constraint`, `add_columns` and `set_column_default`.
 
 ### `ddl_utils_lib.assert_allowed_keyword(i_value, i_allowed, i_context)`
 
@@ -633,9 +689,14 @@ i_context     ddl_utils.non_null_text
 RETURNS boolean
 ```
 
-`STABLE`, `SECURITY INVOKER`. Returns `pg_attribute.attnotnull` for a live
-column and raises `42703` when it does not exist, so a renamed or dropped column
-can never read as `NULL`. Used at every `ensure_not_null` step.
+`STABLE`, `SECURITY INVOKER`. Returns whether a live column is already
+`NOT NULL`: `attnotnull` is true **and** no unvalidated catalogued `NOT NULL`
+constraint (`contype = 'n'`, PostgreSQL 18+) covers the column. On PostgreSQL
+18+, `ADD CONSTRAINT ... NOT NULL col NOT VALID` sets `attnotnull` without
+checking existing rows; this predicate makes `ensure_not_null` validate it
+instead of returning success with NULLs present. Raises `42703` when the column
+does not exist, so a renamed or dropped column can never read as `NULL`. Used
+at every `ensure_not_null` step.
 
 ### `ddl_utils_lib.column_exists(i_relation, i_column_name)`
 
@@ -691,9 +752,12 @@ RETURNS boolean
 ```
 
 `STABLE`, `SECURITY INVOKER`. True when a same-named constraint of a different
-`contype` exists on the relation. The committed procedures use it to name a
-duplicate-object conflict instead of surfacing a generic `ADD CONSTRAINT`
-failure.
+`contype` exists on the relation. On PostgreSQL 18+ this includes catalogued
+`NOT NULL` constraints (`contype = 'n'`, auto-named
+`<table>_<column>_not_null`), which therefore collide with a same-named CHECK
+or FOREIGN KEY request; on PostgreSQL 17 no `'n'` rows exist. The committed
+procedures use it to name a duplicate-object conflict instead of surfacing a
+generic `ADD CONSTRAINT` failure.
 
 ### `ddl_utils_lib.operation_lock_key(i_context, i_keys)`
 
@@ -722,7 +786,27 @@ RETURNS void
 `VOLATILE`, `SECURITY INVOKER`. Takes the transaction-scoped advisory lock for
 `operation_lock_key(i_context, i_keys)`. A committed procedure re-takes it at the
 start of every step, because each `COMMIT` releases it; it serializes concurrent
-calls but does not block external DDL.
+calls but does not block external DDL. This two-argument compatibility entry
+point bounds the wait with the database-level `statement_duration` (falling
+back to the seeded 30000 ms default if the singleton row is missing).
+
+### `ddl_utils_lib.acquire_operation_lock_with_settings(i_context, i_keys, i_statement_duration)`
+
+```sql
+i_context            ddl_utils.non_null_text
+i_keys               ddl_utils.non_empty_non_null_text_array
+i_statement_duration ddl_utils.non_negative_integer
+RETURNS void
+```
+
+`VOLATILE`, `SECURITY INVOKER`. Takes the same transaction-scoped advisory lock
+with a blocking `pg_advisory_xact_lock` whose `lock_timeout` is set to
+`i_statement_duration`, so a held key or advisory-lock cycle fails closed with
+`55P03` after the retry budget instead of waiting indefinitely, while a blocked
+attempt still appears in `pg_locks`. A zero budget makes one non-blocking
+attempt. The committed procedures and convergence helpers pass their effective
+statement budget here; the lock is released by `COMMIT` or rollback like the
+two-argument form.
 
 ### `ddl_utils_lib.table_lock_settings(i_schema_name, i_table_name)`
 
@@ -951,8 +1035,11 @@ settings             (see above)
 RETURNS void
 ```
 
-`SECURITY INVOKER`. Turns a generated column into a plain base column; a column
-that is not a stored generated column raises `55000`.
+`SECURITY INVOKER`. Turns a stored generated column into a plain base column.
+A missing column raises `42703`, a non-generated column raises `55000`, and on
+PostgreSQL 18+ a virtual generated column (the default when `GENERATED ALWAYS
+AS (expr)` omits `STORED`) is rejected with a controlled `0A000`, because
+`DROP EXPRESSION` is not supported for virtual generated columns.
 
 ### `ddl_utils_lib.add_identity(i_schema_name, i_table_name, i_column_name, i_generated, settings...)`
 
@@ -970,7 +1057,13 @@ is rejected with `22023`. Requires READ COMMITTED isolation (READ UNCOMMITTED is
 treated as such); REPEATABLE READ/SERIALIZABLE raise `0A000` because the
 sequence-max scan uses the caller's snapshot. The column must be `NOT NULL`; the
 sequence is advanced past the current maximum (or started at 1 when the maximum
-is below 1), and the scan runs under `ACCESS EXCLUSIVE`.
+is below 1), and the scan runs under `ACCESS EXCLUSIVE`. The `max()` scan is a
+catalog-built `EXECUTE` statement whose column and table identifiers are quoted
+with `%I` (no caller-supplied SQL is interpolated). The `max()` scan runs
+with `row_security = off`, so under `FORCE ROW LEVEL SECURITY` (where an owner
+would otherwise see only policy-visible rows and start the sequence below
+hidden ids) the call fails closed with `42501` instead of silently producing a
+too-low sequence.
 
 ### `ddl_utils_lib.drop_identity(i_schema_name, i_table_name, i_column_name, i_if_exists, settings...)`
 
@@ -1021,7 +1114,11 @@ RETURNS void
 same settings (this helper has one settings set; use
 `ddl_utils.add_foreign_key` for per-table settings), then adds a foreign key as
 `NOT VALID` (no scan). The two column arrays must be non-empty and of equal
-length; blank names and duplicate names are rejected with `22023`.
+length; blank names and duplicate names are rejected with `22023`. On
+PostgreSQL 17 and earlier a partitioned source table is rejected with `0A000`
+before any lock or DDL (PostgreSQL 18 added NOT VALID foreign keys on
+partitioned tables); `ddl_utils.add_foreign_key` and
+`ddl_utils.ensure_foreign_key` enforce the same version gate.
 
 ###
 
@@ -1044,13 +1141,24 @@ RETURNS void
 ```
 
 `SECURITY INVOKER`. Pre-locks a foreign key's referencing and referenced tables
-with each table's own settings, in OID order so reciprocal calls cannot
-deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE` for both modes;
-`VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the source and `SHARE
-ROW EXCLUSIVE` for the referenced table. A self-referencing key locks once.
-Each `LOCK TABLE` goes through `execute_with_lock_retry`, so a contended table
-raises `55P03` after its own budget. Missing relations are reported by `LOCK
-TABLE` with PostgreSQL's native `3F000`/`42P01`; over-long identifiers are
+with each table's own `lock_timeout` and retry settings, in OID order so
+reciprocal calls cannot deadlock. `ADD FOREIGN KEY` uses `SHARE ROW EXCLUSIVE`
+for both modes; `VALIDATE CONSTRAINT` uses `SHARE UPDATE EXCLUSIVE` for the
+source and `ROW SHARE` for the referenced table. Dropping a foreign key uses
+`ACCESS EXCLUSIVE` on both tables. A self-referencing key locks once, in the
+stronger of the two requested modes (so a self-FK validate takes `SHARE UPDATE
+EXCLUSIVE`, which does not block DML).
+
+Both `LOCK TABLE`s run inside one `execute_with_lock_retry` attempt (its
+exception subtransaction), with each table's `lock_timeout` set immediately
+before its own `LOCK`; the runner's own `i_ddl_lock_timeout` is overridden
+before any lock is requested, so each per-table timeout is authoritative. A
+timeout on the second lock rolls back the whole attempt and releases the first
+lock before the sleep, so the already-locked table is not held while the second
+table's retry budget runs down. Attempts use the stricter (smallest)
+`statement_duration` and `sleep_time` from the two tables and report both
+relation names in the `55P03` error. Missing relations are reported by
+`LOCK TABLE` with PostgreSQL's native `3F000`/`42P01`; over-long identifiers are
 rejected with `22023`.
 
 ###
@@ -1070,12 +1178,15 @@ RETURNS boolean
 
 `STABLE`, `SECURITY INVOKER`. Returns whether the named foreign key on the source
 table matches the referenced relation and the source -> referenced column
-mapping, with PostgreSQL's default actions, match type and deferrability. The
-schema and table names are cast to `ddl_utils.identifier` before `to_regclass`,
-so a blank or over-63-byte name raises `23514` instead of being truncated. The
-mapping is compared as a multiset. Used by the `ensure_foreign_key` procedure to
-compare a same-named constraint and to re-verify it after the inter-step
-`COMMIT`.
+mapping, with PostgreSQL's default actions, match type and deferrability, and
+requires an enforced, non-temporal constraint. PostgreSQL 18's `conenforced` and
+`conperiod` columns are read version-tolerantly through `to_jsonb`, so a NOT
+ENFORCED or temporal (`PERIOD`) foreign key is a mismatch on 18+ while the
+same body runs on 17 where those columns do not exist. The schema and table
+names are cast to `ddl_utils.identifier` before `to_regclass`, so a blank or
+over-63-byte name raises `23514` instead of being truncated. The mapping is
+compared as a multiset. Used by the `ensure_foreign_key` procedure to compare a
+same-named constraint and to re-verify it after the inter-step `COMMIT`.
 
 ### `ddl_utils_lib.validate_constraint(i_schema_name, i_table_name, i_constraint_name, settings...)`
 
@@ -1089,9 +1200,9 @@ RETURNS void
 
 `SECURITY INVOKER`. Validates a constraint, scanning existing rows under
 `SHARE UPDATE EXCLUSIVE` on the table (which does not block DML there).
-Validating a foreign key also takes `SHARE ROW EXCLUSIVE` on the referenced
-table, which does block DML there; `ensure_foreign_key` pre-locks it with that
-table's settings. Use it after the `NOT VALID` helpers.
+Validating a foreign key also takes `ROW SHARE` on the referenced table, which
+does not block DML there; `ensure_foreign_key` pre-locks it with that table's
+settings. Use it after the `NOT VALID` helpers.
 
 ### `ddl_utils_lib.drop_constraint(i_schema_name, i_table_name, i_constraint_name, settings...)`
 
@@ -1107,6 +1218,15 @@ RETURNS void
 `IF EXISTS`, so a wrong name fails. It emits `RESTRICT` (the default), so a
 primary key or unique constraint that a foreign key references fails with
 `2BP01`; drop the dependent foreign keys first (there is no `CASCADE` option).
+When the target is a foreign key, dropping it takes `ACCESS EXCLUSIVE` on the
+referenced table too; the lib helper pre-locks both tables atomically with the
+same settings, and `ddl_utils.drop_constraint` resolves each table's own
+settings and pre-locks both with them in OID order. The lib helper skips its
+own pre-lock when the transaction already holds `ACCESS EXCLUSIVE` on both
+tables (as the wrapper does after resolving per-table settings). On PostgreSQL
+18+, a not-null constraint (`contype = 'n'`) is rejected with `0A000` pointing
+at `ddl_utils.drop_not_null`, so the generic helper cannot silently make the
+column nullable.
 
 ###
 
@@ -1124,7 +1244,12 @@ RETURNS void
 and is a no-op otherwise. The absent case returns before taking the
 `ACCESS EXCLUSIVE` lock; the ALTER uses `DROP CONSTRAINT IF EXISTS`, so a
 concurrent external drop is also a no-op. It keeps `RESTRICT` semantics: a
-dependent foreign key still fails with `2BP01`.
+dependent foreign key still fails with `2BP01`. When the existing constraint
+is a foreign key, it pre-locks the referenced table too (`ACCESS EXCLUSIVE`):
+the lib helper uses one settings set for both, and the `ddl_utils` wrapper
+resolves each table's own settings and pre-locks both first (so the lib helper
+skips its duplicate pre-lock). On PostgreSQL 18+, a not-null constraint (`contype = 'n'`) is rejected with `0A000`
+instead of being dropped.
 
 ###
 
@@ -1177,7 +1302,9 @@ RETURNS void
 `SECURITY INVOKER`. Attaches a pre-built unique index as the primary key. Build
 the index with `CREATE UNIQUE INDEX CONCURRENTLY` first; the attach is
 metadata-only when the index is valid and the columns are already `NOT NULL`.
-Validates the index via `validate_unique_index_for_attach`, and every key column
+Validates the index via `validate_unique_index_for_attach`, rejects a `NULLS
+NOT DISTINCT` index with `42809` before the ALTER (PostgreSQL itself would
+raise `42P16` after the lock wait), and checks that every key column
 must already be `NOT NULL` and its (PostgreSQL 18+) NOT NULL constraint
 validated; otherwise raises `42P01`/`42704`/`0A000`/`42809`/`55000` before the
 ALTER. `i_index_name` must be an unquoted, unqualified identifier, and both
@@ -1216,12 +1343,14 @@ RETURNS void
 ```
 
 `SECURITY INVOKER`. Attaches the primary key when absent and no-ops when a
-same-named primary key already exists; `USING INDEX` renames the index to the
-constraint name, so the index argument is only used when creating. An advisory
-lock keyed on the table and index serializes the check-and-attach. A same-named
-constraint of another kind, or an index that already backs another constraint
-when creating, raises `42710`; an invalid/partial index fails through
-`validate_unique_index_for_attach`.
+same-named primary key already exists and the requested index name no longer
+resolves or resolves to the constraint's backing index; `USING INDEX` renames
+the index to the constraint name, so the original index name is normally gone
+after the first attach. An advisory lock keyed on the table and index
+serializes the check-and-attach. A same-named constraint of another kind, a
+requested index name that resolves to a different live index, or an index that
+already backs another constraint when creating, raises `42710`; an
+invalid/partial index fails through `validate_unique_index_for_attach`.
 
 ###
 
@@ -1238,8 +1367,10 @@ RETURNS void
 
 `SECURITY INVOKER`. The unique-constraint equivalent of
 `add_primary_key_using_index_if_absent`; no-ops when a same-named unique
-constraint already exists and raises `42710` for a different kind or an index
-already backing another constraint when creating.
+constraint already exists and the requested index name no longer resolves or
+resolves to the constraint's backing index. It raises `42710` for a different
+kind, a requested index name that resolves to a different live index, or an
+index already backing another constraint when creating.
 
 ### `ddl_utils_lib.rename_table(i_schema_name, i_table_name, i_new_table_name, settings...)`
 

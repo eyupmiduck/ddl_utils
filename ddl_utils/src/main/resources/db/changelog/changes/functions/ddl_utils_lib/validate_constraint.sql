@@ -21,10 +21,11 @@ BEGIN
 
     -- This is NOT metadata-only: it scans existing rows to enforce the
     -- constraint, under SHARE UPDATE EXCLUSIVE on the table (which does not
-    -- block DML there). Validating a FOREIGN KEY also takes SHARE ROW EXCLUSIVE
-    -- on the referenced table, which does block DML on it. Pair it with
-    -- add_check_constraint/add_foreign_key ... NOT VALID to enforce a
-    -- constraint without holding ACCESS EXCLUSIVE for the scan.
+    -- block DML there). Validating a FOREIGN KEY also takes ROW SHARE on the
+    -- referenced table (which conflicts only with EXCLUSIVE/ACCESS EXCLUSIVE,
+    -- not with DML). Pair it with add_check_constraint/add_foreign_key ...
+    -- NOT VALID to enforce a constraint without holding ACCESS EXCLUSIVE for
+    -- the scan.
     --
     -- i_ddl_lock_timeout, i_sleep_time and i_statement_duration bound only the
     -- lock-acquisition retry loop in alter_table; they do not cap the duration of
@@ -43,5 +44,5 @@ $$;
 
 COMMENT ON FUNCTION ddl_utils_lib.validate_constraint IS
     'Validates a constraint. Takes SHARE UPDATE EXCLUSIVE on the table (does '
-        'not block DML there); validating a foreign key also takes SHARE ROW '
-        'EXCLUSIVE on the referenced table, which does block DML on it.';
+        'not block DML there); validating a foreign key also takes ROW SHARE on '
+        'the referenced table, which does not block DML on it.';

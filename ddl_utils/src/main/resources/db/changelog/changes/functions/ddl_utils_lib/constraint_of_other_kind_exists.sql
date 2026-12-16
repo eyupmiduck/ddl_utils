@@ -12,6 +12,10 @@ $$
 BEGIN
     -- A same-named constraint of another kind makes the structured ADD fail
     -- with a generic duplicate-object error; the caller names the conflict.
+    -- On PostgreSQL 18+ this includes catalogued NOT NULL constraints (contype
+    -- 'n', auto-named <table>_<column>_not_null), which collide with a
+    -- same-named CHECK or FOREIGN KEY even though PostgreSQL 17 did not
+    -- catalog them.
     RETURN EXISTS (SELECT 1
                    FROM pg_catalog.pg_constraint AS c
                    WHERE c.conname = i_constraint_name
@@ -26,4 +30,5 @@ COMMENT ON FUNCTION ddl_utils_lib.constraint_of_other_kind_exists(
     text
     ) IS
     'Returns whether a same-named constraint of a different contype exists on '
-        'the relation, so the caller can name the duplicate-object conflict.';
+        'the relation, so the caller can name the duplicate-object conflict. On '
+        'PostgreSQL 18+ this includes NOT NULL constraints (contype n).';

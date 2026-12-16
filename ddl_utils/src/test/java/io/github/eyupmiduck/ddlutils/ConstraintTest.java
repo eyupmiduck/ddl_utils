@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,62 @@ class ConstraintTest extends PostgresTestBase {
     void dropTargetTables() {
         dropTestTable(TARGET);
         dropTestTable(REFERENCED);
+    }
+
+    /**
+     * On PostgreSQL 18+ NOT NULL constraints are pg_constraint rows (contype
+     * 'n'). The generic drop helpers must not silently drop them and make the
+     * column nullable: both lib helpers and wrappers reject the name with
+     * 0A000 pointing at drop_not_null, leaving attnotnull true.
+     */
+    @Test
+    void rejectsNotNullConstraintOnPg18() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version < 180000) {
+            return;
+        }
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD COLUMN note text NOT NULL");
+        String name = dsl.fetchOne("""
+                SELECT c.conname
+                FROM pg_constraint c
+                JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
+                WHERE c.conrelid = ?::regclass AND c.contype = 'n' AND a.attname = 'note'
+                """, PUBLIC_SCHEMA + "." + TARGET).get("conname", String.class);
+        assertNotNull(name, "PostgreSQL 18+ must catalogue the NOT NULL constraint");
+
+        assertSqlState("0A000", () -> dropConstraint(name));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+        assertSqlState("0A000", () -> Routines.dropConstraintIfExists(dsl.configuration(),
+                PUBLIC_SCHEMA, TARGET, name, DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+        assertSqlState("0A000", () -> io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines
+                .dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, name));
+        assertNotNullable(PUBLIC_SCHEMA, TARGET, "note");
+    }
+
+    /**
+     * Dropping a foreign key with the direct lib helper pre-locks the
+     * referenced table in ACCESS EXCLUSIVE too, so its explicit lock budget
+     * bounds contention there instead of waiting on the referencing table's
+     * lock settings alone. The failure must come from the pre-lock, not from
+     * {@code alter_table} retrying the drop under the same settings.
+     */
+    @Test
+    void dropForeignKeyPreLocksReferencedTableInAccessExclusive() throws Exception {
+        addForeignKey("fk_parent", new String[]{"parent_id"}, REFERENCED, new String[]{"id"});
+
+        DataAccessException failure = assertGivesUpWithLockSettings(
+                PUBLIC_SCHEMA + "." + REFERENCED, "ACCESS SHARE",
+                150, 40, 700, 2500,
+                () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
+                        "fk_parent", 150, 40, 700));
+        assertTrue(failure.getMessage() != null
+                        && failure.getMessage().contains("ddl_utils_lib.lock_foreign_key_tables"),
+                () -> "the drop must fail in the explicit referenced-table pre-lock: "
+                        + failure.getMessage());
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "a failed drop must leave the foreign key in place");
     }
 
     /**
@@ -78,6 +135,21 @@ class ConstraintTest extends PostgresTestBase {
     void rejectsTopLevelCommaInCheckExpression() {
         assertSqlState("22023", () -> addCheckConstraint("c", "value > 0, DROP COLUMN id"));
         assertTrue(hasColumn(PUBLIC_SCHEMA, TARGET, "id"));
+    }
+
+    /**
+     * A dollar-quote suffix on a referenced column identifier does not open a
+     * dollar-quoted literal in the scanner: the comment marker before the
+     * trailing {@code NOT VALID} cannot hide from the guard, so the expression is
+     * rejected and no constraint is created.
+     */
+    @Test
+    void rejectsCommentHiddenBehindIdentifierDollarSuffixInCheckExpression() {
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD COLUMN \"c$q$\" int");
+
+        assertSqlState("22023", () -> addCheckConstraint("frag_ck", "c$q$ IS NOT NULL)--"));
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "frag_ck"));
     }
 
     /**

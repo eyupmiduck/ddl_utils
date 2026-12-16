@@ -94,13 +94,33 @@ The settings bound the wait to *acquire* a lock, not the time spent holding it.
 A few helpers therefore keep a heavy lock for a scan or rewrite inside one call,
 and a partitioned parent multiplies that across every partition:
 
-| Call                                                   | Lock held after acquisition                                                                                 | Why                                                                                                                                                                                                                                                               |
-|--------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                                                                      |
-| `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`, so its scan does not block DML.                           |
-| `add_column` and `add_columns` with a volatile default | `ACCESS EXCLUSIVE` on the table                                                                             | A volatile default (`random()`, `nextval()`) rewrites every row. A non-volatile default (`now()`) is stored as a fast default and does not rewrite.                                                                                                               |
-| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `SHARE ROW EXCLUSIVE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on the altered table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table with that table's settings.                                                                              |
-| any of the above on a partitioned parent               | `ACCESS EXCLUSIVE` on each partition                                                                        | `ADD`/`VALIDATE`/`DROP CONSTRAINT` and `SET NOT NULL` recurse to every partition, and the settings bound only the parent statement. See [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md) for the procedure details. |
+| Call                                                                                              | Lock held after acquisition                                                                                                                        | Why                                                                                                                                                                                                                                                                                                                                          |
+|---------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `add_identity`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                                                                    | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                                                                                                                                                 |
+| `set_not_null`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                                                                    | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`, so its scan does not block DML.                                                                                                      |
+| `add_column` and `add_columns` with a volatile default or a constrained / volatile-default domain | `ACCESS EXCLUSIVE` on the table                                                                                                                    | A volatile default (`random()`, `nextval()`) rewrites every row. On PostgreSQL 17–19, adding a column whose type is a domain with CHECK/NOT NULL constraints or a volatile domain default also rewrites every row even when `i_default_value` is omitted. A non-volatile default (`now()`) is stored as a fast default and does not rewrite. |
+| `validate_constraint`                                                                             | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key                                                  | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                                                                                               |
+| any of the above on a partitioned parent                                                          | Per-partition locks as the operation requires (see [procedures/README.md](ddl_utils/src/main/resources/db/changelog/changes/procedures/README.md)) | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+.                                         |
+
+### Partitioned parents: per-partition locks and cumulative waits
+
+PostgreSQL's `ALTER TABLE` recursion locks the parent and every partition one at
+a time. Each lock acquisition is bounded by `ddl_lock_timeout` **separately**,
+not the whole attempt: while an attempt waits on partition *k* it already holds
+the parent and partitions 1.. *k*-1, so one attempt can block traffic for up to *N* × `ddl_lock_timeout` on an *N*
+-partition parent and can exceed the single
+per-attempt timeout. `statement_duration` is checked only after an attempt fails,
+so a cumulative per-partition wait is not capped by it either. The per-operation
+modes on a partitioned parent are:
+
+- `ADD COLUMN`, `DROP COLUMN`, `ADD CONSTRAINT`, `DROP CONSTRAINT`, `SET NOT
+  NULL` and other table rewrites take `ACCESS EXCLUSIVE` on the parent and each
+  partition.
+- `VALIDATE CONSTRAINT` takes `SHARE UPDATE EXCLUSIVE` on the parent and each
+  partition (and `ROW SHARE` on the referenced table for a foreign key, which
+  `ensure_foreign_key` pre-locks with that table's settings); it does not block
+  DML on either table or the partitions.
+- Adding a foreign key with a partitioned source requires PostgreSQL 18+.
 
 None of these scans or rewrites is bounded by `statement_duration`: size the
 maintenance window for the work itself, and expect other sessions' `lock_timeout`
@@ -129,9 +149,12 @@ Liquibase loads two application schemas:
 - **`ddl_utils_lib`** — generic helpers that take the settings explicitly (the
   same operations, plus `validate_constraint` and `has_top_level_comma`).
   `execute_with_lock_retry` is the internal runner they build on: it executes
-  the statement built by `alter_table` or `lock_foreign_key_tables`, and it is
-  the only routine that executes dynamic SQL. Callers should prefer the
-  structured operations so the fragment is built from validated identifiers.
+  the caller-influenced statement text built by `alter_table` or
+  `lock_foreign_key_tables`, and it is the only routine that executes
+  caller-influenced statement text. `add_identity` also uses `EXECUTE` for its
+  own catalog-built `max()` scan, with the column and table quoted with `%I`;
+  it does not accept caller SQL. Callers should prefer the structured
+  operations so the fragment is built from validated identifiers.
 
 Liquibase's own tracking tables are kept out of both schemas: they live in a
 dedicated `liquibase` schema as `liquibase.ddl_utils_databasechangelog` and
@@ -161,13 +184,26 @@ The helpers cover:
   `add_primary_key_using_index_if_absent` and
   `add_unique_constraint_using_index_if_absent`. `add_foreign_key` takes
   `SHARE ROW EXCLUSIVE` on both the referencing and referenced tables, so it
-  resolves and honours both tables' settings and pre-locks both in a
-  deterministic order. The scan step is `ddl_utils_lib.validate_constraint`
+  resolves and honours both tables' settings and pre-locks both atomically in a
+  deterministic OID order: a timeout on the second table releases the first
+  before the retry sleep rather than holding it through the other table's
+  budget. Dropping a foreign key takes `ACCESS EXCLUSIVE` on both tables, so
+  `drop_constraint` and `drop_constraint_if_exists` resolve and honour the
+  referenced table's settings and pre-lock both in the same way (their
+  `ddl_utils_lib` forms take one settings set for both tables). The scan step is `ddl_utils_lib.validate_constraint`
   (`SHARE UPDATE EXCLUSIVE` on the source table; for a foreign key it also
-  takes `SHARE ROW EXCLUSIVE` on the referenced table, which `ensure_foreign_key`
-  pre-locks with that table's settings). It has no lock-aware wrapper and is
-  used by the procedures.
-- **Tables**: `rename_table`.
+  takes `ROW SHARE` on the referenced table, which does not block DML, and
+  `ensure_foreign_key` pre-locks it with that table's settings). It has no
+  lock-aware wrapper and is used by the procedures.
+- **Tables**: `rename_table`. Table lock settings are keyed by the literal
+  table name and move with the renamed table; in a rename-swap the override
+  follows the retired name, so re-apply it to the live name after a swap.
+
+On PostgreSQL 18+, `NOT NULL` constraints are `pg_constraint` rows (contype
+`n`, auto-named `<table>_<column>_not_null`). The generic `drop_constraint` /
+`drop_constraint_if_exists` helpers reject them with `0A000` (use
+`drop_not_null`), and a constraint-name collision with that generated name is
+reported as a different-kind conflict (`42710`).
 
 `ALTER COLUMN TYPE`, `SET LOGGED`, `SET TABLESPACE` and the other rewriting
 operations are deliberately not offered. A function must make a single
@@ -208,8 +244,11 @@ for every signature and purpose.
   `relation_exists` and `relation_kind`.
 - `ddl_utils.explain_lock_settings(schema, table)` returns the effective timings,
   whether the table, schema or database supplied them, and health warnings for
-  the zero/overshoot combinations.
-- `ddl_utils.lock_settings_warnings(...)` returns those warnings directly.
+  the zero/overshoot combinations (including `ddl_lock_timeout` below
+  `deadlock_timeout`).
+- `ddl_utils.lock_settings_warnings(...)` returns those warnings directly,
+  including a warning for a `ddl_lock_timeout` above 2000 ms (the settings
+  tables only enforce `>= 0`, so a warning does not reject the value).
 - `ddl_utils.prune_orphaned_lock_settings(dry_run => true, include_missing_schemas => false)`
   reports candidates by default and deletes only when `dry_run => false`.
   Missing-schema rows are kept unless `include_missing_schemas => true`.
@@ -227,7 +266,7 @@ the Liquibase CLI at `db.changelog-master.xml`.
 ### Prerequisites
 
 - PostgreSQL 17, 18 or 19 (CI builds and tests all three, and 17 is the
-  default).
+  default; releases verify the full matrix and deploy the 17 build).
 - Liquibase 5.0.x on your `PATH` (it needs Java 17+). Liquibase 5 ships without
   database drivers, so add the PostgreSQL driver once:
 
@@ -418,6 +457,33 @@ Callers are expected to hold the privileges they would need to run the SQL
 directly — the helpers are a convenience for lock handling, not a privilege
 boundary.
 
+### `deadlock_timeout`, autovacuum and advisory waits
+
+Each lock attempt lasts only `ddl_lock_timeout`. PostgreSQL runs its deadlock
+check and cancels a conflicting autovacuum worker only after
+`deadlock_timeout` (1 s by default) has elapsed, so a `ddl_lock_timeout` below
+`deadlock_timeout` makes the helper retry before deadlock detection or
+autovacuum preemption can happen; `ddl_utils.lock_settings_warnings` and
+`explain_lock_settings` flag that relationship. Advisory operation locks are
+also bounded by the table's `statement_duration`
+(`acquire_operation_lock_with_settings`), so a held advisory key raises
+`55P03` instead of waiting forever.
+
+### One lock-aware call per transaction
+
+In an explicit transaction (JDBC autocommit off, `psql -1`, or a Liquibase
+changeset with the default `runInTransaction="true"`), an `ALTER TABLE` lock
+taken by an earlier helper is held until the transaction commits. If a later
+helper in that same transaction has to retry, the earlier `ACCESS EXCLUSIVE`
+lock would remain held through every timeout and sleep. To avoid that, the
+runner detects strong relation locks already granted to its own session and
+makes a single attempt instead of retrying the later call; it still fails fast
+with `55P03` and its hint explains the single attempt. Run **one lock-aware
+call per transaction** (or per Liquibase changeset, with
+`runInTransaction="false"` for each call) so a failing call never carries an
+earlier lock into its retry loop. The `ensure_*` procedures commit between
+steps and must be called in autocommit (see below).
+
 ### Calling the multi-step procedures from Liquibase and Java
 
 `ensure_*` procedures commit between steps, so Liquibase must not wrap the
@@ -455,11 +521,11 @@ For tests, jOOQ classes are generated from the migrated schema into
 The changelog is the artifact; these are the versions it is built and tested
 against:
 
-| Component  | Versions                                                                                                         |
-|------------|------------------------------------------------------------------------------------------------------------------|
-| PostgreSQL | 17, 18, 19 (CI runs the suite against `postgres:17-alpine` … `postgres:19-alpine`; releases are built on 17) |
-| Liquibase  | 5.0.x (built against 5.0.4)                                                                                      |
-| Java       | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java)                      |
+| Component  | Versions                                                                                                                                                                                                |
+|------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| PostgreSQL | 17, 18, 19 (CI runs the suite against `postgres:17-alpine` … `postgres:19-alpine`; releases verify the full matrix and deploy the PG 17 build). Partitioned-source foreign keys require PostgreSQL 18+. |
+| Liquibase  | 5.0.x (built against 5.0.4)                                                                                                                                                                             |
+| Java       | 25 (jOOQ code generation and the test suite only; running the changelog does not need Java)                                                                                                             |
 
 There is no `CHANGELOG.md`: the [GitHub
 Releases](https://github.com/eyupmiduck/ddl_utils/releases) are the changelog.

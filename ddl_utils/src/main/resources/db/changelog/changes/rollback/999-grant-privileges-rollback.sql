@@ -1,5 +1,10 @@
 -- Rollback of the caller grants: revoke what the forward changeset granted and
 -- restore PostgreSQL's default PUBLIC execute on each routine.
+--
+-- For the SECURITY DEFINER routines, the mirror GRANT TO public below is kept
+-- only for rollback parity with the forward REVOKE; a final block re-revokes
+-- PUBLIC so the net rollback state keeps PUBLIC out, as AGENTS.md requires
+-- for definers.
 REVOKE EXECUTE ON FUNCTION ddl_utils.set_column_default(
     ddl_utils.non_null_text,
     ddl_utils.non_null_text,
@@ -1000,3 +1005,36 @@ GRANT EXECUTE ON FUNCTION ddl_utils_lib.table_lock_settings(
     ddl_utils.non_null_text,
     ddl_utils.non_null_text
     ) TO public;
+
+-- The mirror GRANT TO public above is for rollback parity with the forward
+-- REVOKE only; keep every SECURITY DEFINER routine revoked from PUBLIC.
+REVOKE EXECUTE ON FUNCTION ddl_utils.clear_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text
+    ) FROM public;
+REVOKE EXECUTE ON FUNCTION ddl_utils.set_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer
+    ) FROM public;
+REVOKE EXECUTE ON FUNCTION ddl_utils.clear_schema_lock_settings(
+    ddl_utils.non_null_text
+    ) FROM public;
+REVOKE EXECUTE ON FUNCTION ddl_utils.set_schema_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer
+    ) FROM public;
+REVOKE EXECUTE ON FUNCTION ddl_utils.set_database_lock_settings(
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer,
+    ddl_utils.non_negative_integer
+    ) FROM public;
+REVOKE EXECUTE ON FUNCTION ddl_utils.move_table_lock_settings(
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text,
+    ddl_utils.non_null_text
+    ) FROM public;

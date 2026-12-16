@@ -322,6 +322,28 @@ class UsingIndexConstraintTest extends SingleTableTest {
     }
 
     /**
+     * A NULLS NOT DISTINCT unique index cannot back a primary key; the helper
+     * rejects it with a controlled 42809 before attempting the ALTER (and
+     * leaves no primary key behind), while the unique-constraint helper still
+     * accepts the same index.
+     */
+    @Test
+    void evaluatesNullsNotDistinctIndexForPrimaryAndUniqueConstraints() {
+        dsl.execute("CREATE UNIQUE INDEX target_nnd_idx ON " + PUBLIC_SCHEMA + "." + target()
+                + " (code) NULLS NOT DISTINCT");
+
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> addPrimaryKeyUsingIndex("target_pk", "target_nnd_idx"));
+        assertEquals("42809", failure.sqlState());
+        assertTrue(failure.getMessage().contains("NULLS NOT DISTINCT"),
+                () -> "the error should name NULLS NOT DISTINCT: " + failure.getMessage());
+        assertFalse(constraintExists(PUBLIC_SCHEMA, target(), "target_pk"));
+
+        addUniqueConstraintUsingIndex("target_nnd_uq", "target_nnd_idx");
+        assertEquals("u", constraintType(PUBLIC_SCHEMA, "target_nnd_uq"));
+    }
+
+    /**
      * The primary-key helper accepts a 63-byte index name, pinning the length
      * guard boundary on the index side of that helper too.
      */

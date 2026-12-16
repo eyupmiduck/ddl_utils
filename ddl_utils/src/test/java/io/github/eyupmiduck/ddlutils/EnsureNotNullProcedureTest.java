@@ -2,13 +2,11 @@ package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -123,30 +121,26 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
-     * Concurrent callers converge on a NOT NULL column with no temporary proof
-     * left behind: every step re-reads the catalog after re-acquiring the
-     * advisory lock, so a caller cannot act on state another caller changed.
+     * The procedure is serialized by its transaction-scoped advisory lock: a
+     * call started while another session holds the key waits before creating
+     * any proof (the gate verifies the wait), then converges once the key is
+     * released with no temporary constraints left behind.
      */
     @Test
     void concurrentCallsConverge() throws Exception {
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                    "the call must not create a proof while the advisory key is held");
 
-        int callers = 4;
-        CyclicBarrier barrier = new CyclicBarrier(callers);
-        List<Callable<Void>> tasks = new ArrayList<>();
-        for (int i = 0; i < callers; i++) {
-            tasks.add(() -> {
-                try (Connection connection = openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT)) {
-                    barrier.await(10, TimeUnit.SECONDS);
-                    Routines.ensureNotNull(
-                            DSL.using(connection, SQLDialect.POSTGRES).configuration(),
-                            PUBLIC_SCHEMA, target(), "note");
-                }
-                return null;
-            });
+            Throwable failure = gate.resume();
+            assertNull(failure, () -> "the serialized call should succeed after the key is released: "
+                    + failure);
         }
-
-        runConcurrently(callers, tasks);
 
         assertNotNullable(PUBLIC_SCHEMA, target(), "note");
         assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
@@ -273,6 +267,127 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
     }
 
     /**
+     * If the validated proof disappears between steps 2 and 3, the procedure
+     * fails closed with 55000 instead of running a full-scan SET NOT NULL under
+     * ACCESS EXCLUSIVE; the column stays nullable and a re-run completes it.
+     */
+    @Test
+    void failsClosedWhenTheProofDisappearsBeforeSetNotNull() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            gate.pauseAfterStep(2);
+            String proof = notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note");
+            assertValidated(PUBLIC_SCHEMA, target(), proof);
+
+            dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                    + " DROP CONSTRAINT " + quoteIdentifier(proof));
+            Throwable failure = gate.resume();
+
+            assertEquals("55000", sqlState(failure),
+                    () -> "a missing proof before SET NOT NULL must fail closed: " + failure);
+            assertNullable(PUBLIC_SCHEMA, target(), "note");
+            assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        }
+
+        callEnsureNotNull();
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Terminating the backend after step 1 committed leaves the partial proof
+     * in place; a re-run completes validation, SET NOT NULL and cleanup.
+     */
+    @Test
+    void recoversAfterBackendTerminationBetweenSteps() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+        long key = ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note");
+
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                key,
+                this::callEnsureNotNull)) {
+            gate.pauseAfterStep(1);
+            assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                    "the first step should have committed the temporary proof");
+
+            executeAsSuperuser("SELECT pg_terminate_backend(" + gate.workerPid() + ")");
+            Throwable failure = gate.resume();
+            assertNotNull(failure, "the terminated worker should fail");
+        }
+
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"),
+                "the committed proof must survive the terminated session");
+        assertNotValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * On PostgreSQL 18+, a NOT NULL constraint added NOT VALID sets attnotnull
+     * but leaves existing NULLs unchecked. ensure_not_null must not treat that
+     * as done: it validates the proof and fails on the NULLs with 23514, then
+     * succeeds after the data is fixed and leaves the NOT NULL constraint
+     * validated so add_primary_key_using_index works.
+     */
+    @Test
+    void validatesInvalidNotNullConstraintOnPg18() {
+        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (serverVersion == null || serverVersion < 180000) {
+            return;
+        }
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT target_note_nn NOT NULL note NOT VALID");
+
+        assertSqlState("23514", this::callEnsureNotNull);
+        assertNotValidated(PUBLIC_SCHEMA, target(), "target_note_nn");
+
+        dsl.execute("UPDATE " + PUBLIC_SCHEMA + "." + target() + " SET note = 'fixed' WHERE note IS NULL");
+        callEnsureNotNull();
+
+        assertValidated(PUBLIC_SCHEMA, target(), "target_note_nn");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        dsl.execute("CREATE UNIQUE INDEX target_note_idx ON " + PUBLIC_SCHEMA + "." + target() + " (note)");
+        Routines.addPrimaryKeyUsingIndex(dsl.configuration(), PUBLIC_SCHEMA, target(),
+                "target_note_pk", "target_note_idx");
+        assertEquals("p", constraintType(PUBLIC_SCHEMA, "target_note_pk"));
+    }
+
+    /**
+     * On PostgreSQL 18+, calling ensure_not_null on a clean column that already
+     * has an unvalidated NOT NULL constraint leaves that constraint validated
+     * and removes the temporary proof.
+     */
+    @Test
+    void validatesInitiallyInvalidNotNullConstraintOnPg18() {
+        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (serverVersion == null || serverVersion < 180000) {
+            return;
+        }
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'x')");
+        dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
+                + " ADD CONSTRAINT target_note_nn2 NOT NULL note NOT VALID");
+
+        callEnsureNotNull();
+
+        assertValidated(PUBLIC_SCHEMA, target(), "target_note_nn2");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
      * A partitioned parent is accepted and PostgreSQL recurses each step: the
      * parent and every partition end NOT NULL, no temporary proof is left on
      * either, and a second call is a no-op.
@@ -342,6 +457,142 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
 
         assertSqlState("23502", () -> dsl.execute(
                 "INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)"));
+    }
+
+    /**
+     * Step 1 (add the NOT VALID proof) gives up with the table's distinct
+     * retry budget while another session holds ACCESS SHARE, leaves no proof
+     * or lock behind, and converges on a re-run.
+     */
+    @Test
+    void step1AddGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(1, "ACCESS SHARE", "AccessShareLock");
+
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 2 (validate the proof) gives up under SHARE UPDATE EXCLUSIVE
+     * contention, keeps the committed NOT VALID proof, leaves no lock, and
+     * converges on a re-run.
+     */
+    @Test
+    void step2ValidateGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(2, "SHARE UPDATE EXCLUSIVE", "ShareUpdateExclusiveLock");
+
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertNotValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 3 (SET NOT NULL) gives up under ACCESS SHARE contention, leaves the
+     * column nullable with the validated proof intact, and converges on a
+     * re-run.
+     */
+    @Test
+    void step3SetNotNullGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(3, "ACCESS SHARE", "AccessShareLock");
+
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    /**
+     * Step 4 (drop the proof) gives up under ACCESS SHARE contention, leaves
+     * the column NOT NULL with the proof still present, and a re-run removes
+     * it.
+     */
+    @Test
+    void step4CleanupGivesUpWhileTableLocked() throws Exception {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'a')");
+
+        runStepWithContention(4, "ACCESS SHARE", "AccessShareLock");
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(1, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+        assertValidated(PUBLIC_SCHEMA, target(),
+                notNullCheckConstraintName(PUBLIC_SCHEMA, target(), "note"));
+
+        callEnsureNotNull();
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+        assertEquals(0, notNullProofConstraintCount(PUBLIC_SCHEMA, target(), "note"));
+    }
+
+    private void runStepWithContention(int step, String lockMode, String pgLockMode) throws Exception {
+        setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,
+                DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
+        try (AdvisoryLockStepGate gate = AdvisoryLockStepGate.start(dsl,
+                () -> openConnectionWithStatementTimeout(WORKER_STATEMENT_TIMEOUT),
+                ensureNotNullLockKey(PUBLIC_SCHEMA, target(), "note"),
+                this::callEnsureNotNull)) {
+            if (step > 1) {
+                gate.pauseAfterStep(step - 1);
+            }
+            try (Connection holder = openTestConnection()) {
+                int holderPid = holdTableLock(holder, PUBLIC_SCHEMA + "." + target(), lockMode);
+                awaitTableLockHeld(PUBLIC_SCHEMA + "." + target(), pgLockMode, holderPid);
+
+                long started = System.nanoTime();
+                Throwable failure = gate.resume();
+                long elapsed = (System.nanoTime() - started) / 1_000_000;
+
+                assertStepGivesUpWithDistinctBudget(target(), failure, elapsed);
+                assertNoRelationLocks(gate.workerPid(), PUBLIC_SCHEMA + "." + target());
+            }
+        } finally {
+            clearTableLockSettings(PUBLIC_SCHEMA, target());
+        }
+    }
+
+    /**
+     * Calling the procedure inside an explicit transaction block fails with
+     * 2D000 before taking any relation lock on the target.
+     */
+    @Test
+    void rejectsExplicitTransactionBlockWithoutTakingALock() throws Exception {
+        long tableOid = relationOid(PUBLIC_SCHEMA + "." + target());
+        try (Connection transaction = openTestConnection()) {
+            transaction.setAutoCommit(false);
+            int pid = backendPid(transaction);
+            DataAccessException failure = assertThrows(DataAccessException.class,
+                    () -> Routines.ensureNotNull(
+                            DSL.using(transaction, SQLDialect.POSTGRES).configuration(),
+                            PUBLIC_SCHEMA, target(), "note"));
+            assertEquals("2D000", failure.sqlState());
+
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = ? AND relation = ? AND locktype = 'relation'
+                    )
+                    """, pid, tableOid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    "the procedure must fail before taking a relation lock on the target");
+            transaction.rollback();
+        }
     }
 
     /**
@@ -418,34 +669,4 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
                 PUBLIC_SCHEMA, target(), "note");
     }
 
-    /**
-     * Runs the tasks on a fixed pool and waits at most 30 s for each, cancelling
-     * every worker on timeout and always shutting the pool down, so a blocked
-     * procedure cannot hang the build.
-     *
-     * @param workers the pool size
-     * @param tasks   the worker tasks
-     * @throws Exception the first worker failure, or the timeout failure
-     */
-    private void runConcurrently(int workers, List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent ensure_not_null call did not finish within 30 s", e);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-    }
 }

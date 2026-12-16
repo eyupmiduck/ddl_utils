@@ -1,6 +1,8 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.DSLContext;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -112,6 +114,17 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     }
 
     /**
+     * A dollar-quote tag that follows an identifier-continuation character is
+     * part of the identifier, not a literal opener, so a comma after it is
+     * top-level.
+     */
+    @Test
+    void detectsCommaAfterIdentifierDollarSuffix() {
+        assertTrue(hasTopLevelComma("a$q$, b"));
+        assertTrue(hasTopLevelComma("a$$, b"));
+    }
+
+    /**
      * In a standard literal a backslash is data, so the quote after it closes the
      * literal and the following comma is top-level. E-string escaping must not be
      * applied to standard literals.
@@ -120,6 +133,21 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     void treatsStandardLiteralBackslashAsData() {
         assertTrue(hasTopLevelComma("'a\\', x"));
         assertFalse(hasTopLevelComma("E'a\\', x'"));
+    }
+
+    /**
+     * With {@code standard_conforming_strings = off}, the backslash escapes the
+     * quote in an ordinary string literal, so the comma after it stays inside
+     * the literal instead of being top-level.
+     */
+    @Test
+    void honorsStandardConformingStringsOff() {
+        assumeStandardConformingStringsCanBeDisabled();
+        dsl.transaction(configuration -> {
+            DSLContext tx = DSL.using(configuration);
+            tx.execute("SET LOCAL standard_conforming_strings = off");
+            assertFalse(hasTopLevelComma(tx.configuration(), "'a\\', x'"));
+        });
     }
 
     /**
@@ -160,7 +188,11 @@ class HasTopLevelCommaTest extends PostgresTestBase {
     }
 
     private boolean hasTopLevelComma(String value) {
-        Boolean result = Routines.hasTopLevelComma(dsl.configuration(), value);
+        return hasTopLevelComma(dsl.configuration(), value);
+    }
+
+    private boolean hasTopLevelComma(org.jooq.Configuration configuration, String value) {
+        Boolean result = Routines.hasTopLevelComma(configuration, value);
         assertNotNull(result, "has_top_level_comma must not return SQL NULL");
         return result;
     }

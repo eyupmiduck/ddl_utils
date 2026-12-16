@@ -35,9 +35,10 @@ permissions:
 jobs:
   lint:
     # Pinned to the workflow_library commit; bump the SHA deliberately when
-    # upgrading the library. The caller-level permissions above are the source
-    # of truth: a called workflow can only keep or reduce them.
-    uses: eyupmiduck/workflow_library/.github/workflows/liquibase-changelog-linter.yml@83d3de534b94b63f7876709f2e969621136caaf8 # main, verified 2026-11-06
+    # upgrading the library. Keep it in step with the scripts/ submodule. The
+    # caller-level permissions above are the source of truth: a called workflow
+    # can only keep or reduce them.
+    uses: eyupmiduck/workflow_library/.github/workflows/liquibase-changelog-linter.yml@4f29cfef506aaaa436fe6c508c197a724a00e017 # main, verified 2026-12-15
     with:
       maven-module: ddl_utils
       changelog-root: ddl_utils/src/main/resources/db/changelog

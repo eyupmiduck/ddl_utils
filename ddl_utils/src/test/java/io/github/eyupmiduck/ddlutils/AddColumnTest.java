@@ -115,6 +115,50 @@ class AddColumnTest extends SingleTableTest {
     }
 
     /**
+     * On PostgreSQL 17-19, adding a column whose type is a domain with CHECK
+     * constraints or a volatile domain default rewrites the table (the
+     * relfilenode changes) even without a caller-supplied default, as documented
+     * in the bounded-wait tables.
+     */
+    @Test
+    void addingConstrainedOrVolatileDefaultDomainRewritesTheTable() {
+        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+        if (version == null || version >= 200000) {
+            return;
+        }
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id) "
+                + "SELECT g FROM generate_series(1, 1000) AS g");
+        try {
+            dsl.execute("CREATE DOMAIN " + PUBLIC_SCHEMA
+                    + ".add_column_pos_int AS int CHECK (VALUE > 0)");
+            long beforeConstrained = relationFilenode();
+            addColumn("constrained_domain", PUBLIC_SCHEMA + ".add_column_pos_int", true, null,
+                    DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+            long afterConstrained = relationFilenode();
+            assertNotEquals(beforeConstrained, afterConstrained,
+                    "a constrained domain column must be documented as rewriting the table");
+
+            dsl.execute("CREATE DOMAIN " + PUBLIC_SCHEMA
+                    + ".add_column_rnd AS float8 DEFAULT random()");
+            long beforeVolatile = relationFilenode();
+            addColumn("volatile_domain", PUBLIC_SCHEMA + ".add_column_rnd", true, null,
+                    DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
+            long afterVolatile = relationFilenode();
+            assertNotEquals(beforeVolatile, afterVolatile,
+                    "a volatile-default domain column must be documented as rewriting the table");
+        } finally {
+            dsl.execute("DROP DOMAIN IF EXISTS " + PUBLIC_SCHEMA + ".add_column_pos_int CASCADE");
+            dsl.execute("DROP DOMAIN IF EXISTS " + PUBLIC_SCHEMA + ".add_column_rnd CASCADE");
+        }
+    }
+
+    private long relationFilenode() {
+        return dsl.fetchOne("SELECT pg_catalog.pg_relation_filenode(?::regclass)",
+                PUBLIC_SCHEMA + "." + target()).get(0, Long.class);
+    }
+
+    /**
      * Rejects a blank default expression, delegated to
      * {@code ddl_utils_lib.add_columns}, with an invalid-parameter error.
      */

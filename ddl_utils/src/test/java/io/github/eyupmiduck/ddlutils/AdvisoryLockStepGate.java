@@ -125,6 +125,16 @@ final class AdvisoryLockStepGate implements AutoCloseable {
     }
 
     /**
+     * Returns the backend PID of the worker connection running the procedure,
+     * so a fault-injection test can terminate or cancel that exact session.
+     *
+     * @return the worker backend PID
+     */
+    int workerPid() {
+        return workerPid;
+    }
+
+    /**
      * Advances the procedure through the given number of committed steps and
      * holds it before the next step. The method may only be called after the
      * previous pause (or {@link #start}) and with the procedure still running.

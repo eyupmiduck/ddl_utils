@@ -15,10 +15,16 @@ class SetColumnDefaultSettingsTest extends SingleTableTest {
     }
 
     /**
-     * Sets the default using the database defaults.
+     * Sets the default using the database-level settings: a distinctive
+     * database budget is honoured under contention, and the default is set once
+     * the lock is released.
      */
     @Test
-    void setColumnDefaultUsesDatabaseDefaults() {
+    void setColumnDefaultUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.setColumnDefault(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "'none'"));
+        assertNoColumnDefault(PUBLIC_SCHEMA, target(), "note");
+
         Routines.setColumnDefault(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "'none'");
 
         assertColumnDefault(PUBLIC_SCHEMA, target(), "note", "'none'");

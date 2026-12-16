@@ -15,10 +15,16 @@ class DropNotNullSettingsTest extends SingleTableTest {
     }
 
     /**
-     * Drops NOT NULL using the database defaults.
+     * Drops NOT NULL using the database-level settings: a distinctive database
+     * budget is honoured under contention, and NOT NULL is dropped once the
+     * lock is released.
      */
     @Test
-    void dropNotNullUsesDatabaseDefaults() {
+    void dropNotNullUsesDatabaseDefaults() throws Exception {
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.dropNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note"));
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
+
         Routines.dropNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note");
 
         assertNullable(PUBLIC_SCHEMA, target(), "note");

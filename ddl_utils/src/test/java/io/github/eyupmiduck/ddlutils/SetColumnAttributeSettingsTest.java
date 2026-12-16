@@ -19,12 +19,20 @@ class SetColumnAttributeSettingsTest extends SingleTableTest {
     }
 
     /**
-     * set_column_storage uses the database defaults.
+     * set_column_storage uses the database-level settings: a distinctive
+     * database budget is honoured under contention, and the storage is set once
+     * the lock is released.
      */
     @Test
-    void setColumnStorageUsesDatabaseDefaults() {
+    void setColumnStorageUsesDatabaseDefaults() throws Exception {
         assertNull(getTableLockSettings(PUBLIC_SCHEMA, target()),
                 "the test must start with no table-level override");
+        String before = columnStorage(PUBLIC_SCHEMA, target(), "note");
+
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.setColumnStorage(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "EXTERNAL"));
+        assertEquals(before, columnStorage(PUBLIC_SCHEMA, target(), "note"),
+                "a call that gave up must not have changed the storage");
 
         Routines.setColumnStorage(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "EXTERNAL");
 
@@ -32,13 +40,21 @@ class SetColumnAttributeSettingsTest extends SingleTableTest {
     }
 
     /**
-     * set_column_compression uses the database defaults. The chosen method is
-     * lz4 rather than the server default pglz, so a no-op wrapper cannot pass.
+     * set_column_compression uses the database-level settings: a distinctive
+     * database budget is honoured under contention, and the compression is set
+     * once the lock is released. The chosen method is lz4 rather than the
+     * server default pglz, so a no-op wrapper cannot pass.
      */
     @Test
-    void setColumnCompressionUsesDatabaseDefaults() {
+    void setColumnCompressionUsesDatabaseDefaults() throws Exception {
         assertNull(getTableLockSettings(PUBLIC_SCHEMA, target()),
                 "the test must start with no table-level override");
+        String before = columnCompression(PUBLIC_SCHEMA, target(), "note");
+
+        assertGivesUpWithDatabaseLockSettings(target(), "ACCESS SHARE",
+                () -> Routines.setColumnCompression(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "lz4"));
+        assertEquals(before, columnCompression(PUBLIC_SCHEMA, target(), "note"),
+                "a call that gave up must not have changed the compression");
 
         Routines.setColumnCompression(dsl.configuration(), PUBLIC_SCHEMA, target(), "note", "lz4");
 

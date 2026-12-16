@@ -24,8 +24,8 @@ class DefaultPrivilegesRollbackTest extends PostgresTestBase {
 
     /**
      * Objects created after the forward revoke have no PUBLIC privileges; after
-     * executing the parity rollback, newly created routines and types inherit
-     * the restored PUBLIC defaults.
+     * executing the 008 rollback, newly created routines and types inherit the
+     * restored PUBLIC defaults.
      */
     @Test
     void rollbackRestoresPublicDefaults() throws Exception {

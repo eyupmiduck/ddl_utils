@@ -6,14 +6,21 @@ import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.jooq.DSLContext;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.function.Executable;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.DatabaseLockSettings.DATABASE_LOCK_SETTINGS;
 import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.GetDatabaseLockSettings.GET_DATABASE_LOCK_SETTINGS;
@@ -33,7 +40,14 @@ import static org.junit.jupiter.api.Assertions.*;
  * the production changelog and clones a private database per test class as the
  * {@code ddl_utils_test} role. The custom image's init script creates the
  * roles and installs {@code plpgsql_check}.
+ *
+ * <p>Each concrete test method has a 60-second timeout so a stuck lock test
+ * fails instead of hanging CI. The timeout is deliberately on this class
+ * rather than configured globally: lifecycle setup (container startup,
+ * template database migration and the per-class clone) and the upgrade test
+ * are not interrupted mid-DDL or mid-download on a slow runner.
  */
+@Timeout(60)
 abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.testing.PostgresTestBase {
 
     /**
@@ -53,6 +67,17 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * helpers.
      */
     protected static final int STATEMENT_DURATION = 5000;
+
+    /**
+     * Distinct lock timings for settings-wiring contention tests. The three
+     * values are deliberately unequal (and different from the database
+     * defaults), so swapping two settings or wiring one into the wrong
+     * parameter changes the observed retry behaviour.
+     */
+    protected static final int DISTINCT_DDL_LOCK_TIMEOUT = 150;
+    protected static final int DISTINCT_SLEEP_TIME = 40;
+    protected static final int DISTINCT_STATEMENT_DURATION = 700;
+    protected static final long DISTINCT_GIVE_UP_MILLIS = 2500;
 
     /**
      * The application schemas managed by this changelog, shared by the tests that
@@ -143,6 +168,23 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Returns the {@code pg_locks.mode} spelling of a lock mode written the way
+     * {@code LOCK TABLE} expects it, for example {@code ACCESS SHARE} to
+     * {@code AccessShareLock}.
+     *
+     * @param mode the SQL lock mode
+     * @return the pg_locks mode
+     */
+    private static String lockModeName(String mode) {
+        StringBuilder name = new StringBuilder();
+        for (String word : mode.trim().split("\\s+")) {
+            name.append(Character.toUpperCase(word.charAt(0)))
+                    .append(word.substring(1).toLowerCase(Locale.ROOT));
+        }
+        return name.append("Lock").toString();
+    }
+
+    /**
      * Asserts that every listed schema exists and holds at least one function
      * or procedure, so an enumeration query built from the list cannot pass by
      * inspecting nothing.
@@ -178,6 +220,253 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     static void installProjectExtensions(Connection admin) throws SQLException {
         try (Statement statement = admin.createStatement()) {
             statement.execute("CREATE EXTENSION IF NOT EXISTS plpgsql_check");
+        }
+    }
+
+    /**
+     * Runs {@code call} while another session holds {@code mode} on {@code table}
+     * and asserts it gives up with 55P03 in the lock-settings budget reported in
+     * the message. The helper checks the budget's lower bound, the retry budget
+     * text, and that the parsed attempt count is consistent with the distinct
+     * timeout and sleep values, so a swapped setting or a missing sleep fails
+     * instead of passing on the upper bound alone.
+     *
+     * @param table             the table to lock (as passed to LOCK TABLE)
+     * @param mode              the lock mode the competing session holds
+     * @param lockTimeout       the per-attempt timeout in ms
+     * @param sleepTime         the retry sleep in ms
+     * @param statementDuration the retry budget in ms
+     * @param maxMillis         the maximum elapsed time allowed
+     * @param call              the call expected to give up
+     * @return the failure raised by the call
+     * @throws SQLException         if the competing connection cannot be opened
+     * @throws InterruptedException if waiting for the lock is interrupted
+     */
+    protected DataAccessException assertGivesUpWithLockSettings(String table, String mode,
+                                                                int lockTimeout, int sleepTime,
+                                                                int statementDuration,
+                                                                long maxMillis, Executable call)
+            throws SQLException, InterruptedException {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdTableLock(other, table, mode);
+            awaitTableLockHeld(table, lockModeName(mode), holderPid);
+
+            long startedAt = System.nanoTime();
+            DataAccessException failure = assertThrows(DataAccessException.class, call::execute);
+            long elapsedMillis = (System.nanoTime() - startedAt) / 1_000_000;
+
+            assertEquals("55P03", failure.sqlState());
+            assertTrue(elapsedMillis >= statementDuration,
+                    () -> "the call gave up before the retry budget elapsed: elapsed=" + elapsedMillis + " ms");
+            assertTrue(elapsedMillis < maxMillis,
+                    () -> "the call did not give up within " + maxMillis + " ms; took " + elapsedMillis + " ms");
+
+            String message = failure.getMessage();
+            String budgetText = "retry budget " + statementDuration + " ms";
+            assertTrue(message != null && message.contains(budgetText),
+                    () -> "the error should report the configured retry budget '" + budgetText + "': " + message);
+            Matcher matcher = Pattern.compile(
+                    "after (\\d+) attempt\\(s\\) in (\\d+) ms \\(retry budget "
+                            + statementDuration + " ms\\)").matcher(message);
+            assertTrue(matcher.find(),
+                    () -> "the error should report the attempts, elapsed time and budget: " + message);
+
+            int attempts = Integer.parseInt(matcher.group(1));
+            long step = (long) lockTimeout + sleepTime;
+            if (step == 0 && statementDuration > 0) {
+                throw new IllegalArgumentException(
+                        "lockTimeout and sleepTime cannot both be 0 with a positive statementDuration; "
+                                + "the attempt count would never terminate");
+            }
+            final int expectedAttempts;
+            if (step == 0) {
+                expectedAttempts = 1;
+            } else {
+                long required = (long) statementDuration + sleepTime;
+                long calculated = (required + step - 1) / step;
+                expectedAttempts = (int) Math.max(1L, Math.min(calculated, Integer.MAX_VALUE));
+            }
+            final int minimumAttempts = Math.max(1, expectedAttempts - 1);
+            assertTrue(attempts >= minimumAttempts && attempts <= expectedAttempts,
+                    () -> "attempt count " + attempts + " is outside the expected range "
+                            + minimumAttempts + ".." + expectedAttempts
+                            + " for timeout=" + lockTimeout + " ms, sleep=" + sleepTime
+                            + " ms, budget=" + statementDuration + " ms: " + message);
+            return failure;
+        }
+    }
+
+    /**
+     * Sets the table's lock settings to the distinct settings values, runs each
+     * call while the table is locked, asserts it gives up with the configured
+     * budget, and clears the table-level row afterwards.
+     *
+     * @param schema the table schema
+     * @param table  the table name
+     * @param mode   the lock mode the competing session holds
+     * @param calls  the calls expected to give up with the table settings
+     * @throws Exception if any call fails the assertion
+     */
+    protected void assertGivesUpWithTableLockSettings(String schema, String table, String mode,
+                                                      Executable... calls)
+            throws Exception {
+        if (calls.length == 0) {
+            throw new IllegalArgumentException("at least one call is required");
+        }
+        setTableLockSettings(schema, table, DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                DISTINCT_STATEMENT_DURATION);
+        try {
+            for (Executable call : calls) {
+                assertGivesUpWithLockSettings(schema + "." + table, mode,
+                        DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                        DISTINCT_GIVE_UP_MILLIS, call);
+            }
+        } finally {
+            clearTableLockSettings(schema, table);
+        }
+    }
+
+    /**
+     * Runs a convergence no-op call while another session holds ACCESS SHARE on
+     * the table, asserting the call succeeds without taking ACCESS EXCLUSIVE.
+     * The caller configures a short lock budget so a call that wrongly attempts
+     * the ALTER fails with 55P03 instead of hanging.
+     *
+     * @param schema the table schema
+     * @param table  the table name
+     * @param call   the no-op call expected to succeed without a table lock
+     * @throws Exception if the competing connection cannot be opened
+     */
+    protected void assertSucceedsWhileTableLocked(String schema, String table, Executable call)
+            throws Exception {
+        try (Connection other = openTestConnection()) {
+            int holderPid = holdTableLock(other, schema + "." + table, "ACCESS SHARE");
+            awaitTableLockHeld(schema + "." + table, "AccessShareLock", holderPid);
+
+            assertDoesNotThrow(call::execute,
+                    "a convergence no-op must succeed while the table is locked");
+        }
+    }
+
+    /**
+     * Returns whether an index or partitioned index with this name exists in
+     * the schema.
+     *
+     * @param schema the schema name
+     * @param index  the index name
+     * @return {@code true} when the index exists
+     */
+    protected boolean indexExists(String schema, String index) {
+        return Boolean.TRUE.equals(dsl.fetchValue("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM pg_class c
+                    JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN ('i', 'I')
+                )
+                """, schema, index));
+    }
+
+    /**
+     * Skips the calling test when the server rejects disabling
+     * {@code standard_conforming_strings} (PostgreSQL 19 raises 0A000 for
+     * non-standard string literals). On PostgreSQL 17 and 18 the setting can be
+     * turned off and the test continues.
+     */
+    protected void assumeStandardConformingStringsCanBeDisabled() {
+        boolean supported = false;
+        try (Connection connection = openTestConnection()) {
+            connection.setAutoCommit(false);
+            try (Statement statement = connection.createStatement()) {
+                try {
+                    statement.execute("SET LOCAL standard_conforming_strings = off");
+                    supported = true;
+                } catch (SQLException ignored) {
+                    // A server that removed non-standard string literals rejects the SET.
+                }
+            }
+        } catch (SQLException e) {
+            fail("failed to probe standard_conforming_strings support", e);
+        }
+        Assumptions.assumeTrue(supported,
+                "standard_conforming_strings=off is not supported by this server");
+    }
+
+    /**
+     * Asserts that a gated {@code ensure_*} step gave up with 55P03 within the
+     * distinct retry budget, naming the table in the message and taking at
+     * least the configured budget.
+     *
+     * @param tableName the table name expected in the error message
+     * @param failure   the step failure, possibly {@code null}
+     * @param elapsed   the measured elapsed time in ms
+     */
+    protected void assertStepGivesUpWithDistinctBudget(String tableName, Throwable failure, long elapsed) {
+        assertNotNull(failure, "the held-lock step should have failed");
+        assertEquals("55P03", sqlState(failure), () -> "expected lock_not_available: " + failure);
+        assertTrue(elapsed >= DISTINCT_STATEMENT_DURATION,
+                () -> "the step gave up before the distinct retry budget elapsed: " + elapsed + " ms");
+        assertTrue(elapsed < DISTINCT_GIVE_UP_MILLIS,
+                () -> "the step did not give up within the distinct budget bound: " + elapsed + " ms");
+        String message = failure.getMessage();
+        assertNotNull(message);
+        assertTrue(message.contains("retry budget " + DISTINCT_STATEMENT_DURATION + " ms"),
+                () -> "the error should report the distinct retry budget: " + message);
+        assertTrue(message.contains(tableName),
+                () -> "the error should name the table " + tableName + ": " + message);
+    }
+
+    /**
+     * Asserts that the backend holds no relation lock on any of the given
+     * tables.
+     *
+     * @param pid    the backend PID
+     * @param tables the schema-qualified table names
+     */
+    protected void assertNoRelationLocks(int pid, String... tables) {
+        for (String table : tables) {
+            long oid = relationOid(table);
+            Boolean locked = dsl.fetchOne("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM pg_locks
+                        WHERE pid = ? AND locktype = 'relation' AND relation = ?
+                    )
+                    """, pid, oid).get(0, Boolean.class);
+            assertFalse(Boolean.TRUE.equals(locked),
+                    () -> "the failed attempt left a relation lock on " + table + " for pid " + pid);
+        }
+    }
+
+    /**
+     * Runs each call while the table is locked and asserts the call uses the
+     * database-level lock settings. The database defaults are temporarily set to
+     * the distinct settings values and restored afterwards.
+     *
+     * @param table the table to lock
+     * @param mode  the lock mode the competing session holds
+     * @param calls the calls expected to give up with the database settings
+     * @throws Exception if any call fails the assertion
+     */
+    protected void assertGivesUpWithDatabaseLockSettings(String table, String mode, Executable... calls)
+            throws Exception {
+        if (calls.length == 0) {
+            throw new IllegalArgumentException("at least one call is required");
+        }
+        Record previous = getDatabaseLockSettings();
+        try {
+            setDatabaseLockSettings(DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME,
+                    DISTINCT_STATEMENT_DURATION);
+            for (Executable call : calls) {
+                assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + table, mode,
+                        DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION,
+                        DISTINCT_GIVE_UP_MILLIS, call);
+            }
+        } finally {
+            restoreDatabaseDefaults(
+                    previous.get("ddl_lock_timeout", Integer.class),
+                    previous.get("sleep_time", Integer.class),
+                    previous.get("statement_duration", Integer.class));
         }
     }
 

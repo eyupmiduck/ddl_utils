@@ -36,7 +36,8 @@ BEGIN
     -- it could terminate the statement or swallow the rest of it. Quoted
     -- literals (DEFAULT 'a;b'), quoted identifiers ("x--y") and dollar-quoted
     -- values are data and must pass. The scanner validates the exact text that
-    -- is executed and is shared with has_top_level_comma.
+    -- is executed, honors the session's standard_conforming_strings setting,
+    -- and is shared with has_top_level_comma.
     --
     -- The function is SECURITY INVOKER, so this is a best-effort guard: the
     -- caller already holds the privileges the fragment would use. It is not an
@@ -64,7 +65,7 @@ BEGIN
     PERFORM ddl_utils_lib.execute_with_lock_retry(
             i_statement => l_statement,
             i_context => pg_catalog.format(
-                    'ddl_utils_lib.alter_table: could not acquire a lock on %I.%I',
+                    'ddl_utils_lib.alter_table: could not acquire the locks for ALTER TABLE %I.%I',
                     i_schema_name,
                     i_table_name),
             i_ddl_lock_timeout => i_ddl_lock_timeout,

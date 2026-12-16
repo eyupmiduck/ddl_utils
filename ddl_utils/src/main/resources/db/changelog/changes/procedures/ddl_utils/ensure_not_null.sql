@@ -16,6 +16,10 @@ DECLARE
     l_constraint_name  text;
     l_relation         regclass;
 BEGIN
+    -- Fail immediately, before any lock or advisory lock, when called inside an
+    -- explicit transaction block (2D000). In the supported autocommit CALL this
+    -- is a harmless commit boundary for the implicit transaction.
+    COMMIT;
     -- PostgreSQL truncates an over-long identifier with only a NOTICE, so each
     -- name is checked before any catalog lookup or DDL: an over-long table name
     -- could otherwise resolve to a different relation through regclass.
@@ -41,8 +45,11 @@ BEGIN
             i_table_name => i_table_name);
 
     -- A partitioned parent ('p') is accepted, but the ADD/VALIDATE/SET/DROP
-    -- steps recurse to every partition; the lock/retry settings below bound the
-    -- parent statement only, not the per-partition locks and scans.
+    -- steps recurse to every partition. Each partition lock acquisition gets
+    -- its own ddl_lock_timeout, and one attempt can hold the parent and earlier
+    -- partitions while waiting on later ones, so the cumulative wait can reach
+    -- N * ddl_lock_timeout; the ADD/SET/DROP steps take ACCESS EXCLUSIVE on
+    -- each partition while VALIDATE takes SHARE UPDATE EXCLUSIVE there.
     l_relation := ddl_utils_lib.resolve_table_relation(
             i_schema_name => i_schema_name,
             i_table_name => i_table_name,
@@ -87,12 +94,13 @@ BEGIN
         -- 42809, and a renamed/dropped column as 42703. A same-name
         -- replacement is the target relation, because the call is
         -- name-addressed.
-            PERFORM ddl_utils_lib.acquire_operation_lock(
+            PERFORM ddl_utils_lib.acquire_operation_lock_with_settings(
                     i_context => 'ddl_utils.ensure_not_null',
                     i_keys => ARRAY [
                         pg_catalog.format('%I.%I', i_schema_name, i_table_name),
                         pg_catalog.format('%I', i_column_name)
-                        ]);
+                        ],
+                    i_statement_duration => l_settings.statement_duration);
 
             l_relation := ddl_utils_lib.resolve_table_relation(
                     i_schema_name => i_schema_name,
@@ -185,8 +193,22 @@ BEGIN
                         COMMIT;
                     END IF;
                 WHEN 3 THEN -- Step 3: SET NOT NULL. The valid CHECK lets PostgreSQL skip
-                -- its own scan.
+                -- its own scan. Fail closed if the proof vanished or is no longer
+                -- valid in the gap (external DDL): SET NOT NULL would otherwise
+                -- perform a full-scan under ACCESS EXCLUSIVE, breaking the
+                -- procedure's scan-avoiding guarantee.
                     IF NOT l_already_not_null THEN
+                        IF NOT EXISTS (SELECT 1
+                                       FROM pg_catalog.pg_constraint AS c
+                                       WHERE c.conname = l_constraint_name
+                                         AND c.conrelid = l_relation
+                                         AND c.contype = 'c'
+                                         AND c.convalidated) THEN
+                            RAISE EXCEPTION
+                                'ddl_utils.ensure_not_null: proof constraint % is missing or not validated for %.%; re-run the call',
+                                l_constraint_name, i_schema_name, i_table_name
+                                USING ERRCODE = '55000';
+                        END IF;
                         PERFORM ddl_utils_lib.set_not_null(
                                 i_schema_name => i_schema_name,
                                 i_table_name => i_table_name,
@@ -228,5 +250,8 @@ $$;
 COMMENT ON PROCEDURE ddl_utils.ensure_not_null IS
     'Makes a column NOT NULL without holding ACCESS EXCLUSIVE across the scan. '
         'All three identifiers must be at most 63 bytes. For a partitioned table '
-        'the operation recurses to every partition and the lock/retry settings '
-        'bound only the parent statement.';
+        'the operation recurses to every partition: each partition lock '
+        'acquisition has its own ddl_lock_timeout, so one attempt''s cumulative '
+        'wait can reach N * ddl_lock_timeout while holding the parent and '
+        'earlier partitions; VALIDATE uses SHARE UPDATE EXCLUSIVE on each '
+        'partition, while ADD/SET/DROP use ACCESS EXCLUSIVE there.';
