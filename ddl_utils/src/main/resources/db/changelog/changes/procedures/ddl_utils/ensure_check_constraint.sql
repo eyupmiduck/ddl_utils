@@ -97,8 +97,8 @@ BEGIN
                     FROM pg_catalog.pg_constraint AS c
                     WHERE c.oid = l_constraint_oid
                       AND NOT coalesce(
-                              (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
-                              true)) THEN
+                            (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                            true)) THEN
         RAISE EXCEPTION
             'ddl_utils.ensure_check_constraint: constraint % already exists on %.% with a different definition (NOT ENFORCED)',
             i_constraint_name, i_schema_name, i_table_name
@@ -168,8 +168,8 @@ BEGIN
                FROM pg_catalog.pg_constraint AS c
                WHERE c.oid = l_constraint_oid
                  AND NOT coalesce(
-                         (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
-                         true)) THEN
+                       (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                       true)) THEN
         RAISE EXCEPTION
             'ddl_utils.ensure_check_constraint: constraint % became NOT ENFORCED on %.% between steps',
             i_constraint_name, i_schema_name, i_table_name

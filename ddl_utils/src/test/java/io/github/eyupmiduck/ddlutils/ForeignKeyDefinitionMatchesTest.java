@@ -4,9 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Direct tests for {@code ddl_utils_lib.foreign_key_definition_matches}: it
@@ -88,11 +86,11 @@ class ForeignKeyDefinitionMatchesTest extends PostgresTestBase {
                 + "REFERENCES " + PUBLIC_SCHEMA + "." + temporalRef + " (id, PERIOD valid_at))");
         try {
             Boolean temporalMatches = dsl.fetchOne("""
-                    SELECT ddl_utils_lib.foreign_key_definition_matches(
-                        ?, ?, 'fk_temporal', ?, ?, ?::ddl_utils.non_empty_non_null_text_array,
-                        ?::ddl_utils.non_empty_non_null_text_array)
-                    """, PUBLIC_SCHEMA, temporalSource, PUBLIC_SCHEMA, temporalRef,
-                    new String[]{"id", "valid_at"}, new String[]{"id", "valid_at"})
+                                    SELECT ddl_utils_lib.foreign_key_definition_matches(
+                                        ?, ?, 'fk_temporal', ?, ?, ?::ddl_utils.non_empty_non_null_text_array,
+                                        ?::ddl_utils.non_empty_non_null_text_array)
+                                    """, PUBLIC_SCHEMA, temporalSource, PUBLIC_SCHEMA, temporalRef,
+                            new String[]{"id", "valid_at"}, new String[]{"id", "valid_at"})
                     .get(0, Boolean.class);
             assertEquals(false, temporalMatches,
                     "a temporal foreign key must not match an ordinary foreign key request");

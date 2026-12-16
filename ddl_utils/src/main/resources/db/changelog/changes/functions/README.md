@@ -52,20 +52,20 @@ On a partitioned parent the recursion locks the parent and every partition one
 at a time. Each lock acquisition gets its own `ddl_lock_timeout`; while an
 attempt waits on partition *k* it already holds the parent and earlier
 partitions, so one attempt's wait can be up to *N* × `ddl_lock_timeout` and
-exceed both the per-attempt timeout and the `statement_duration` retry budget
-(checked only after an attempt fails). `VALIDATE CONSTRAINT` takes `SHARE
+exceed both the per-attempt timeout and the `statement_duration` retry budget (checked only after an attempt fails).
+`VALIDATE CONSTRAINT` takes `SHARE
 UPDATE EXCLUSIVE` on the parent and each partition (plus `ROW SHARE` on the
 referenced table for a foreign key), not `ACCESS EXCLUSIVE`; the table
 operations listed above take `ACCESS EXCLUSIVE` on each partition. Adding a
 foreign key with a partitioned source requires PostgreSQL 18+.
 
-| Call                                                   | Lock held after acquisition                                                                                 | Why                                                                                                                                                                                                                |
-|--------------------------------------------------------|-------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `add_identity`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                       |
-| `set_not_null`                                         | `ACCESS EXCLUSIVE` on the table                                                                             | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.  |
-| `add_column` and `add_columns` with a volatile default or a constrained / volatile-default domain | `ACCESS EXCLUSIVE` on the table                                                              | A volatile default (`random()`, `nextval()`) rewrites every row. On PostgreSQL 17–19, adding a column whose type is a domain with CHECK/NOT NULL constraints or a volatile domain default also rewrites every row even when `i_default_value` is omitted. A non-volatile default (`now()`) is stored as a fast default and does not rewrite. |
-| `validate_constraint`                                  | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                     |
-| any of the above on a partitioned parent               | Per-partition locks as the operation requires (see [procedures/README.md](../procedures/README.md))          | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+. |
+| Call                                                                                              | Lock held after acquisition                                                                         | Why                                                                                                                                                                                                                                                                                                                                          |
+|---------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `add_identity`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                     | The sequence is advanced with a `max()` scan in the same transaction as the `ADD GENERATED ... AS IDENTITY`, so the scan keeps the lock; the call requires `READ COMMITTED`.                                                                                                                                                                 |
+| `set_not_null`                                                                                    | `ACCESS EXCLUSIVE` on the table                                                                     | Unless a valid `CHECK` already proves the column non-null, the single `ALTER TABLE` scans existing rows. `ddl_utils.ensure_not_null` validates in its own committed step instead, under `SHARE UPDATE EXCLUSIVE`.                                                                                                                            |
+| `add_column` and `add_columns` with a volatile default or a constrained / volatile-default domain | `ACCESS EXCLUSIVE` on the table                                                                     | A volatile default (`random()`, `nextval()`) rewrites every row. On PostgreSQL 17–19, adding a column whose type is a domain with CHECK/NOT NULL constraints or a volatile domain default also rewrites every row even when `i_default_value` is omitted. A non-volatile default (`now()`) is stored as a fast default and does not rewrite. |
+| `validate_constraint`                                                                             | `SHARE UPDATE EXCLUSIVE` on the table, plus `ROW SHARE` on the referenced table for a foreign key   | It scans existing rows. It does not block DML on either table, so it has no lock-aware wrapper; `ddl_utils.ensure_foreign_key` pre-locks the referenced table in `ROW SHARE` with that table's settings.                                                                                                                                     |
+| any of the above on a partitioned parent                                                          | Per-partition locks as the operation requires (see [procedures/README.md](../procedures/README.md)) | `ADD`/`DROP CONSTRAINT`, `ADD COLUMN` and `SET NOT NULL` recurse to every partition, and the settings bound the parent statement's lock acquisitions; see the partitioned-parent notes below for the cumulative-wait caveat. Adding a foreign key with a partitioned source requires PostgreSQL 18+.                                         |
 
 ## `ddl_utils`
 
@@ -515,8 +515,8 @@ table or partition is not hidden), and `HINT` points to
 `alter_table` builds its context as "could not acquire the locks for ALTER
 TABLE schema.table".
 
-If the caller's transaction already holds a granted strong relation lock
-(`ShareUpdateExclusiveLock` or stronger) on a non-system relation — for example
+If the caller's transaction already holds a granted strong relation lock (`ShareUpdateExclusiveLock` or stronger) on a
+non-system relation — for example
 from an earlier helper in the same explicit transaction — the runner makes a
 single attempt instead of retrying, so earlier locks are not held through
 retry sleeps; the `HINT` says so. Use one lock-aware call per transaction (or
@@ -1248,8 +1248,8 @@ dependent foreign key still fails with `2BP01`. When the existing constraint
 is a foreign key, it pre-locks the referenced table too (`ACCESS EXCLUSIVE`):
 the lib helper uses one settings set for both, and the `ddl_utils` wrapper
 resolves each table's own settings and pre-locks both first (so the lib helper
-skips its duplicate pre-lock). On PostgreSQL 18+, a not-null constraint
-(`contype = 'n'`) is rejected with `0A000` instead of being dropped.
+skips its duplicate pre-lock). On PostgreSQL 18+, a not-null constraint (`contype = 'n'`) is rejected with `0A000`
+instead of being dropped.
 
 ###
 

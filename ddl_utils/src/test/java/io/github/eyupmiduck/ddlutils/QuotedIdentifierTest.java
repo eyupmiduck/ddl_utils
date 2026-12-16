@@ -28,6 +28,10 @@ class QuotedIdentifierTest extends PostgresTestBase {
     private static final String SECOND = "Second.Z";
     private static final String RENAMED = "Tbl Renamed \"Q\"";
 
+    private static String qualified(String schema, String table) {
+        return quoteIdentifier(schema) + "." + quoteIdentifier(table);
+    }
+
     @BeforeEach
     void createQuotedObjects() throws Exception {
         executeAsSuperuser("CREATE SCHEMA " + quoteIdentifier(SCHEMA)
@@ -292,10 +296,6 @@ class QuotedIdentifierTest extends PostgresTestBase {
                 "x; DROP TABLE y", "c", "int", true, null));
 
         assertTrue(tableExists(SCHEMA, "y"), "the injected DROP TABLE must not run");
-    }
-
-    private static String qualified(String schema, String table) {
-        return quoteIdentifier(schema) + "." + quoteIdentifier(table);
     }
 
     private void awaitRelationLock(int pid, long relationOid, String mode) throws Exception {

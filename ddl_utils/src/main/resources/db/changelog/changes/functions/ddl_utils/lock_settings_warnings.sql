@@ -9,11 +9,9 @@ CREATE OR REPLACE FUNCTION ddl_utils.lock_settings_warnings(
     SECURITY INVOKER
 AS
 $$
-WITH deadlock_ms AS (
-    SELECT s.setting::integer AS value
-    FROM pg_catalog.pg_settings AS s
-    WHERE s.name = 'deadlock_timeout'
-)
+WITH deadlock_ms AS (SELECT s.setting::integer AS value
+                     FROM pg_catalog.pg_settings AS s
+                     WHERE s.name = 'deadlock_timeout')
 SELECT pg_catalog.array_remove(
                ARRAY [
                    CASE

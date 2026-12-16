@@ -101,7 +101,7 @@ BEGIN
                 l_last_error := SQLERRM;
                 IF l_single_attempt
                     OR pg_catalog.clock_timestamp() - l_started_at
-                        >= i_statement_duration * interval '1 millisecond' THEN
+                       >= i_statement_duration * interval '1 millisecond' THEN
                     l_elapsed_ms := pg_catalog.round(
                             pg_catalog.date_part('epoch', pg_catalog.clock_timestamp() - l_started_at)
                                 * 1000)::integer;
@@ -119,7 +119,7 @@ BEGIN
                                            'Use pg_blocking_pids(pg_backend_pid()) to find the blocking session and ddl_utils.explain_lock_settings() to review the lock timings. The caller''s transaction already holds a strong relation lock, so the runner made a single attempt to avoid holding earlier locks across retries.'
                                        ELSE
                                            'Use pg_blocking_pids(pg_backend_pid()) to find the blocking session and ddl_utils.explain_lock_settings() to review the lock timings.'
-                                   END;
+                                END;
                 END IF;
         END;
 

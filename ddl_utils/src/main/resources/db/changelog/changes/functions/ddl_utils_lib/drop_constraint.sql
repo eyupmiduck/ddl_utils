@@ -62,15 +62,13 @@ BEGIN
               AND c.confrelid <> c.conrelid;
 
             IF FOUND THEN
-                l_tables_prelocked := (
-                    SELECT count(DISTINCT l.relation) = 2
-                    FROM pg_catalog.pg_locks AS l
-                    WHERE l.pid = pg_catalog.pg_backend_pid()
-                      AND l.locktype = 'relation'
-                      AND l.granted
-                      AND l.mode = 'AccessExclusiveLock'
-                      AND l.relation IN (l_relation::oid, l_referenced_oid)
-                );
+                l_tables_prelocked := (SELECT count(DISTINCT l.relation) = 2
+                                       FROM pg_catalog.pg_locks AS l
+                                       WHERE l.pid = pg_catalog.pg_backend_pid()
+                                         AND l.locktype = 'relation'
+                                         AND l.granted
+                                         AND l.mode = 'AccessExclusiveLock'
+                                         AND l.relation IN (l_relation::oid, l_referenced_oid));
                 IF NOT l_tables_prelocked THEN
                     PERFORM ddl_utils_lib.lock_foreign_key_tables(
                             i_schema_name => i_schema_name,

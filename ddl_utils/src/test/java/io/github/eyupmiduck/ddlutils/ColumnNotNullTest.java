@@ -53,10 +53,10 @@ class ColumnNotNullTest extends PostgresTestBase {
                 + " ADD CONSTRAINT column_not_null_target_note2_nn NOT NULL note2 NOT VALID");
 
         assertEquals(true, dsl.fetchOne("""
-                SELECT attnotnull
-                FROM pg_attribute
-                WHERE attrelid = '%s.%s'::regclass AND attname = 'note2'
-                """.formatted(PUBLIC_SCHEMA, TABLE)).get("attnotnull", Boolean.class),
+                        SELECT attnotnull
+                        FROM pg_attribute
+                        WHERE attrelid = '%s.%s'::regclass AND attname = 'note2'
+                        """.formatted(PUBLIC_SCHEMA, TABLE)).get("attnotnull", Boolean.class),
                 "the fixture must really have attnotnull = true");
         assertEquals(false, notNull("note2"),
                 "an unvalidated NOT NULL constraint is not already NOT NULL");

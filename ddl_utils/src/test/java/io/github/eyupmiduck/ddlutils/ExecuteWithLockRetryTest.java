@@ -30,6 +30,19 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
 
     private static final String TABLE = "execute_with_lock_retry_target";
 
+    private static String currentSetting(Connection connection, String setting) throws Exception {
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT current_setting('" + setting + "')")) {
+            result.next();
+            return result.getString(1);
+        }
+    }
+
+    private static String currentApplicationName(DSLContext context) {
+        return context.fetchOne("SELECT current_setting('application_name')")
+                .get(0, String.class);
+    }
+
     @BeforeEach
     void createTable() {
         createTestTable(TABLE, "id int");
@@ -105,8 +118,8 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
             String message = failure.getMessage();
             assertNotNull(message);
             Matcher matcher = Pattern.compile(
-                    "ERROR: " + Pattern.quote(context)
-                            + " after (\\d+) attempt\\(s\\) in (\\d+) ms \\(retry budget 1200 ms\\)")
+                            "ERROR: " + Pattern.quote(context)
+                                    + " after (\\d+) attempt\\(s\\) in (\\d+) ms \\(retry budget 1200 ms\\)")
                     .matcher(message);
             assertTrue(matcher.find(),
                     () -> "the context must prefix the server message after ERROR: " + message);
@@ -490,19 +503,6 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
             Thread.sleep(20);
         }
         fail("the worker did not enter pg_sleep");
-    }
-
-    private static String currentSetting(Connection connection, String setting) throws Exception {
-        try (Statement statement = connection.createStatement();
-             ResultSet result = statement.executeQuery("SELECT current_setting('" + setting + "')")) {
-            result.next();
-            return result.getString(1);
-        }
-    }
-
-    private static String currentApplicationName(DSLContext context) {
-        return context.fetchOne("SELECT current_setting('application_name')")
-                .get(0, String.class);
     }
 
     private void awaitApplicationName(int pid, String expected) throws Exception {

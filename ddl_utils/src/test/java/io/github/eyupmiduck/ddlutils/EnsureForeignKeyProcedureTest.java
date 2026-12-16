@@ -153,14 +153,14 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
                 assertTrue(modes.contains("RowShareLock"),
                         () -> "validate should pre-lock the referenced table in ROW SHARE: " + modes);
                 assertTrue(modes.stream().noneMatch(mode -> List.of(
-                                "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock")
+                                        "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock")
                                 .contains(mode)),
                         () -> "validate must not hold a write-blocking lock on the referenced table: " + modes);
 
                 try (Connection writer = openTestConnection()) {
                     executeStatement(writer, "SET lock_timeout = '500ms'");
                     assertDoesNotThrow(() -> executeStatement(writer,
-                            "INSERT INTO " + PUBLIC_SCHEMA + "." + REFERENCED + " (id) VALUES (2)"),
+                                    "INSERT INTO " + PUBLIC_SCHEMA + "." + REFERENCED + " (id) VALUES (2)"),
                             "a writer on the referenced table must succeed during validation");
                 }
 

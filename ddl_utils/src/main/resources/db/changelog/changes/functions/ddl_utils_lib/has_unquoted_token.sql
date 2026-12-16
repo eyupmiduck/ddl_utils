@@ -59,7 +59,7 @@ BEGIN
     -- i_tokens, so `--` inside a fragment does not hide a later token.
     l_length := pg_catalog.length(i_value);
     l_backslash_escapes :=
-        pg_catalog.current_setting('standard_conforming_strings') = 'off';
+            pg_catalog.current_setting('standard_conforming_strings') = 'off';
 
     WHILE l_pos <= l_length
         LOOP

@@ -28,7 +28,7 @@ BEGIN
         IF EXISTS (SELECT 1
                    FROM pg_catalog.pg_attribute AS a
                    WHERE a.attrelid = pg_catalog.to_regclass(
-                                   pg_catalog.format('%I.%I', i_schema_name, i_table_name))
+                           pg_catalog.format('%I.%I', i_schema_name, i_table_name))
                      AND a.attname = i_column_name
                      AND a.attnum > 0
                      AND NOT a.attisdropped

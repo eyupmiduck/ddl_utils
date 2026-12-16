@@ -51,11 +51,11 @@ BEGIN
                            -- (where the keys are absent) and 18+: a NOT ENFORCED
                            -- or temporal FK is a different definition.
                            AND coalesce(
-                                   (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
-                                   true)
+                                 (pg_catalog.to_jsonb(c) ->> 'conenforced')::boolean,
+                                 true)
                            AND NOT coalesce(
-                                   (pg_catalog.to_jsonb(c) ->> 'conperiod')::boolean,
-                                   false)
+                                 (pg_catalog.to_jsonb(c) ->> 'conperiod')::boolean,
+                                 false)
                            AND NOT EXISTS (WITH stored AS (SELECT sa.attname AS source_name,
                                                                   ra.attname AS referenced_name
                                                            FROM pg_catalog.generate_subscripts(c.conkey, 1) AS s(i)

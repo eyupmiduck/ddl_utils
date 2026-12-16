@@ -199,7 +199,7 @@ CONSTRAINT` take `ACCESS EXCLUSIVE` on the parent and each partition, whereas
 partition (and `ROW SHARE` on a foreign key's referenced table), so validation
 does not block DML. Each lock acquisition is bounded separately by
 `ddl_lock_timeout`; while one attempt waits on partition *k* it already holds
-the parent and partitions 1..*k*-1, so a single attempt's cumulative wait can
+the parent and partitions 1.. *k*-1, so a single attempt's cumulative wait can
 reach *N* × `ddl_lock_timeout` and exceed both the per-attempt timeout and the
 `statement_duration` budget (checked only after an attempt fails). Account for
 the per-partition lock window in the maintenance schedule.
@@ -237,8 +237,8 @@ same-kind conflict guard also runs under the first lock.
 The constraint **name is the identity**: a same-named `CHECK` is treated as the
 target and its expression is not re-checked. A `CHECK` expression cannot be
 compared exactly (`pg_get_constraintdef` returns a normalized, version-dependent
-form), so use a distinct name per expression. A same-named `NOT ENFORCED` CHECK
-(PostgreSQL 18+) has different semantics and raises `42710` before any table
+form), so use a distinct name per expression. A same-named `NOT ENFORCED` CHECK (PostgreSQL 18+) has different semantics
+and raises `42710` before any table
 lock instead of failing at validation on every re-run. On PostgreSQL 18+ a
 column's `NOT NULL` constraint is also a `pg_constraint` row auto-named
 `<table>_<column>_not_null`; a CHECK request using that conventional name

@@ -185,6 +185,45 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Asserts that every listed schema exists and holds at least one function
+     * or procedure, so an enumeration query built from the list cannot pass by
+     * inspecting nothing.
+     *
+     * @param dsl     the connection to query the catalog with
+     * @param schemas the routine schemas to check
+     */
+    static void assertRoutineSchemasArePopulated(DSLContext dsl, Collection<String> schemas) {
+        assertFalse(schemas.isEmpty(), "at least one routine schema is required");
+        for (String schema : schemas) {
+            Record row = dsl.fetchOne("""
+                    SELECT count(*)::int AS routine_count
+                    FROM pg_proc AS p
+                    JOIN pg_namespace AS n ON n.oid = p.pronamespace
+                    WHERE n.nspname = ? AND p.prokind IN ('f', 'p')
+                    """, schema);
+            assertNotNull(row, () -> "no routine count returned for schema " + schema);
+            Integer routines = row.get("routine_count", Integer.class);
+            assertTrue(routines != null && routines > 0,
+                    () -> "no routines found in schema " + schema);
+        }
+    }
+
+    /**
+     * Installs the static-analysis extension (compiled into the custom image)
+     * so a database has it before the changelog runs. Shared with
+     * {@link BaselineUpgradeTest}, whose scratch database needs the same
+     * extension.
+     *
+     * @param admin a superuser connection to the target database
+     * @throws SQLException if the extension cannot be installed
+     */
+    static void installProjectExtensions(Connection admin) throws SQLException {
+        try (Statement statement = admin.createStatement()) {
+            statement.execute("CREATE EXTENSION IF NOT EXISTS plpgsql_check");
+        }
+    }
+
+    /**
      * Runs {@code call} while another session holds {@code mode} on {@code table}
      * and asserts it gives up with 55P03 in the lock-settings budget reported in
      * the message. The helper checks the budget's lower bound, the retry budget
@@ -381,8 +420,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * Asserts that the backend holds no relation lock on any of the given
      * tables.
      *
-     * @param pid      the backend PID
-     * @param tables   the schema-qualified table names
+     * @param pid    the backend PID
+     * @param tables the schema-qualified table names
      */
     protected void assertNoRelationLocks(int pid, String... tables) {
         for (String table : tables) {
@@ -428,45 +467,6 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                     previous.get("ddl_lock_timeout", Integer.class),
                     previous.get("sleep_time", Integer.class),
                     previous.get("statement_duration", Integer.class));
-        }
-    }
-
-    /**
-     * Asserts that every listed schema exists and holds at least one function
-     * or procedure, so an enumeration query built from the list cannot pass by
-     * inspecting nothing.
-     *
-     * @param dsl     the connection to query the catalog with
-     * @param schemas the routine schemas to check
-     */
-    static void assertRoutineSchemasArePopulated(DSLContext dsl, Collection<String> schemas) {
-        assertFalse(schemas.isEmpty(), "at least one routine schema is required");
-        for (String schema : schemas) {
-            Record row = dsl.fetchOne("""
-                    SELECT count(*)::int AS routine_count
-                    FROM pg_proc AS p
-                    JOIN pg_namespace AS n ON n.oid = p.pronamespace
-                    WHERE n.nspname = ? AND p.prokind IN ('f', 'p')
-                    """, schema);
-            assertNotNull(row, () -> "no routine count returned for schema " + schema);
-            Integer routines = row.get("routine_count", Integer.class);
-            assertTrue(routines != null && routines > 0,
-                    () -> "no routines found in schema " + schema);
-        }
-    }
-
-    /**
-     * Installs the static-analysis extension (compiled into the custom image)
-     * so a database has it before the changelog runs. Shared with
-     * {@link BaselineUpgradeTest}, whose scratch database needs the same
-     * extension.
-     *
-     * @param admin a superuser connection to the target database
-     * @throws SQLException if the extension cannot be installed
-     */
-    static void installProjectExtensions(Connection admin) throws SQLException {
-        try (Statement statement = admin.createStatement()) {
-            statement.execute("CREATE EXTENSION IF NOT EXISTS plpgsql_check");
         }
     }
 
