@@ -51,6 +51,11 @@
              being set directly. CI may still override it with
              -Dpostgres.image=ddl-utils-postgres:<version>. -->
         <postgres.image>ddl-utils-postgres:${postgres.version}</postgres.image>
+        <!-- Test classes run in this many reused Surefire JVM forks. Each fork
+             starts its own PostgreSQL container and template database and runs
+             its classes sequentially; separate forks isolate cluster-wide test
+             effects. Override to tune for available CPU/memory. -->
+        <test.forkCount>4</test.forkCount>
     </properties>
 
     <dependencyManagement>
