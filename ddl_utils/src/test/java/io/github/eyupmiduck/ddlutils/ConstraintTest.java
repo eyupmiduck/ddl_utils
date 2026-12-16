@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -67,16 +68,22 @@ class ConstraintTest extends PostgresTestBase {
      * Dropping a foreign key with the direct lib helper pre-locks the
      * referenced table in ACCESS EXCLUSIVE too, so its explicit lock budget
      * bounds contention there instead of waiting on the referencing table's
-     * lock settings alone.
+     * lock settings alone. The failure must come from the pre-lock, not from
+     * {@code alter_table} retrying the drop under the same settings.
      */
     @Test
     void dropForeignKeyPreLocksReferencedTableInAccessExclusive() throws Exception {
         addForeignKey("fk_parent", new String[]{"parent_id"}, REFERENCED, new String[]{"id"});
 
-        assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + REFERENCED, "ACCESS SHARE",
+        DataAccessException failure = assertGivesUpWithLockSettings(
+                PUBLIC_SCHEMA + "." + REFERENCED, "ACCESS SHARE",
                 150, 40, 700, 2500,
                 () -> Routines.dropConstraint(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
                         "fk_parent", 150, 40, 700));
+        assertTrue(failure.getMessage() != null
+                        && failure.getMessage().contains("ddl_utils_lib.lock_foreign_key_tables"),
+                () -> "the drop must fail in the explicit referenced-table pre-lock: "
+                        + failure.getMessage());
         assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
                 "a failed drop must leave the foreign key in place");
     }

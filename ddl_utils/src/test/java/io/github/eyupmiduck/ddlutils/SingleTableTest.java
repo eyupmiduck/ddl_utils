@@ -75,8 +75,8 @@ abstract class SingleTableTest extends PostgresTestBase {
         }
         setTableLockSettings(PUBLIC_SCHEMA, targetName, lockTimeout, sleepTime, statementDuration);
         for (Executable wrapperCall : wrapperCalls) {
-            assertGivesUpWithLockSettings(targetName, "ACCESS SHARE", lockTimeout, sleepTime,
-                    statementDuration, giveUpMillis, wrapperCall);
+            assertGivesUpWithLockSettings(PUBLIC_SCHEMA + "." + targetName, "ACCESS SHARE",
+                    lockTimeout, sleepTime, statementDuration, giveUpMillis, wrapperCall);
         }
     }
 

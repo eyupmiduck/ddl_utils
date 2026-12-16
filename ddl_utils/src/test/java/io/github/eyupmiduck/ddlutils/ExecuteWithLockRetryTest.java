@@ -162,12 +162,13 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
                     () -> "the retrying call must make only one attempt: " + message);
             assertTrue(message.contains("already holds a strong relation lock"),
                     () -> "the hint should explain why no retry happened: " + message);
+            assertFalse(hasColumn(PUBLIC_SCHEMA, secondTable, "blocked"),
+                    "the rolled-back transaction must leave the second table unchanged");
         } finally {
             dsl.execute("DROP TABLE IF EXISTS " + PUBLIC_SCHEMA + "." + secondTable);
         }
 
         assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "first_col"));
-        assertFalse(hasColumn(PUBLIC_SCHEMA, "execute_with_lock_retry_second", "blocked"));
     }
 
     /**
@@ -458,13 +459,13 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
     }
 
     private void installFaultTrigger(String sqlState, String message) throws Exception {
+        executeAsSuperuser("DROP EVENT TRIGGER IF EXISTS ddl_utils_test_fault");
         dsl.execute("DROP FUNCTION IF EXISTS public.ddl_utils_test_fault()");
         dsl.execute("CREATE FUNCTION public.ddl_utils_test_fault() RETURNS event_trigger "
                 + "LANGUAGE plpgsql AS $$ BEGIN "
                 + "IF tg_tag = 'ALTER TABLE' THEN "
                 + "RAISE EXCEPTION '" + message.replace("'", "''") + "' USING ERRCODE = '" + sqlState + "'; "
                 + "END IF; END $$");
-        executeAsSuperuser("DROP EVENT TRIGGER IF EXISTS ddl_utils_test_fault");
         executeAsSuperuser("CREATE EVENT TRIGGER ddl_utils_test_fault "
                 + "ON ddl_command_start EXECUTE FUNCTION public.ddl_utils_test_fault()");
     }

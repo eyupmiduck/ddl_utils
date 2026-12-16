@@ -3,6 +3,7 @@ package io.github.eyupmiduck.ddlutils;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -13,34 +14,49 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LockSettingsWarningsTest extends PostgresTestBase {
 
     /**
-     * A normal set of timings has no warnings.
+     * A normal set of timings has no warnings when the lock timeout equals the
+     * server's current deadlock_timeout and does not exceed the 2000 ms
+     * large-timeout threshold.
      */
     @Test
     void healthyTimingsHaveNoWarnings() {
-        assertEquals("", warnings(1000, 500, 30000));
+        int deadlock = deadlockTimeoutMs();
+        String healthy = warnings(deadlock, 500, 30000);
+        assertFalse(healthy.contains("below deadlock_timeout"),
+                () -> "timeout equal to deadlock_timeout must not warn: " + healthy);
+        if (deadlock <= 2000) {
+            assertEquals("", healthy);
+        }
     }
 
     /**
-     * A non-zero ddl_lock_timeout below the server's deadlock_timeout (1 s by
-     * default) is flagged, because each attempt times out before PostgreSQL's
-     * deadlock check or autovacuum cancellation can run.
+     * A non-zero ddl_lock_timeout below the server's deadlock_timeout is
+     * flagged, because each attempt times out before PostgreSQL's deadlock
+     * check or autovacuum cancellation can run. The expected warning uses the
+     * deadlock_timeout reported by pg_settings, not a hardcoded server default.
      */
     @Test
     void warnsWhenLockTimeoutIsBelowDeadlockTimeout() {
-        String exposed = warnings(100, 500, 30000);
+        int deadlock = deadlockTimeoutMs();
+        int below = Math.max(1, deadlock / 2);
+        if (below >= deadlock) {
+            return;
+        }
+        String exposed = warnings(below, 500, 30000);
         assertTrue(exposed.contains("below deadlock_timeout"),
                 () -> "expected a deadlock_timeout warning: " + exposed);
-        assertTrue(exposed.contains("100 ms") && exposed.contains("1000 ms"),
+        assertTrue(exposed.contains(below + " ms") && exposed.contains(deadlock + " ms"),
                 () -> "the warning should include both values: " + exposed);
 
-        String healthy = warnings(1000, 500, 30000);
-        assertEquals(false, healthy.contains("below deadlock_timeout"),
+        String healthy = warnings(deadlock, 500, 30000);
+        assertFalse(healthy.contains("below deadlock_timeout"),
                 () -> "timeout equal to deadlock_timeout must not warn: " + healthy);
     }
 
     /**
      * A large ddl_lock_timeout is flagged even though the settings remain
-     * accepted; a value at or below 2000 ms is not flagged by that warning.
+     * accepted; the 2000 ms boundary itself is not flagged by that warning,
+     * which pins the threshold at 2000 ms.
      */
     @Test
     void warnsWhenLockTimeoutIsLarge() {
@@ -48,9 +64,9 @@ class LockSettingsWarningsTest extends PostgresTestBase {
         assertTrue(large.contains("exceeds 2000 ms"),
                 () -> "expected a large-timeout warning: " + large);
 
-        String small = warnings(100, 1000, 30000);
-        assertEquals(false, small.contains("exceeds 2000 ms"),
-                () -> "a 100 ms timeout must not trigger the large-timeout warning: " + small);
+        String boundary = warnings(2000, 1000, 30000);
+        assertFalse(boundary.contains("exceeds 2000 ms"),
+                () -> "a 2000 ms timeout must not trigger the large-timeout warning: " + boundary);
     }
 
     /**
@@ -74,6 +90,12 @@ class LockSettingsWarningsTest extends PostgresTestBase {
         assertTrue(warnings.contains("timeout is disabled"));
         assertTrue(warnings.contains("busy-wait"));
         assertTrue(warnings.contains("no retry"));
+    }
+
+    private int deadlockTimeoutMs() {
+        return dsl.fetchOne(
+                        "SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'deadlock_timeout'")
+                .get(0, Integer.class);
     }
 
     private String warnings(int lockTimeout, int sleepTime, int statementDuration) {

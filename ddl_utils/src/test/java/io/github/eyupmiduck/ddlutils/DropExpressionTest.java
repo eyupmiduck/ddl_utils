@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
+import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -57,7 +58,15 @@ class DropExpressionTest extends SingleTableTest {
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD COLUMN virtual_b int GENERATED ALWAYS AS (a * 2)");
 
-        assertSqlState("0A000", () -> dropExpression("virtual_b"));
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> dropExpression("virtual_b"));
+        assertEquals("0A000", failure.sqlState(),
+                () -> "expected the controlled 0A000, got: " + failure.getMessage());
+        assertTrue(failure.getMessage() != null
+                        && failure.getMessage().contains("ddl_utils_lib.drop_expression: column virtual_b")
+                        && failure.getMessage().contains("virtual"),
+                () -> "the raw server error must be replaced by the helper's context: "
+                        + failure.getMessage());
         assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "virtual_b"));
         assertTrue(isGenerated(PUBLIC_SCHEMA, target(), "virtual_b"));
     }

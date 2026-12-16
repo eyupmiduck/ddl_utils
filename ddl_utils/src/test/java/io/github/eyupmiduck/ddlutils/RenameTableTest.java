@@ -159,7 +159,7 @@ class RenameTableTest extends PostgresTestBase {
      */
     @Test
     void rejectsRenameWhenSettingsRowIsLocked() throws Exception {
-        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 150, 40, 700);
+        setTableLockSettings(PUBLIC_SCHEMA, TARGET, 150, 40, 5000);
         try (Connection locker = openOwnerConnection()) {
             locker.setAutoCommit(false);
             DSL.using(locker, SQLDialect.POSTGRES).execute(
@@ -175,16 +175,17 @@ class RenameTableTest extends PostgresTestBase {
             long elapsed = (System.nanoTime() - started) / 1_000_000;
 
             assertEquals("55P03", failure.sqlState());
-            assertTrue(elapsed >= 100,
-                    () -> "the settings move should have waited at least the table timeout: " + elapsed + " ms");
+            assertTrue(elapsed >= 140,
+                    () -> "the settings move should have waited for the table's 150 ms timeout, "
+                            + "not the 100 ms database default: " + elapsed + " ms");
             assertTrue(elapsed < 1500,
-                    () -> "the settings move must use the table lock_timeout, not the caller's 3 s: "
-                            + elapsed + " ms");
+                    () -> "the settings move must use the table lock_timeout, not the table's "
+                            + "5000 ms statement_duration or the caller's 3 s: " + elapsed + " ms");
             assertTrue(tableExists(TARGET), "a failed settings move must roll the rename back");
             assertFalse(tableExists(NEW_NAME));
             Record settings = getTableLockSettings(PUBLIC_SCHEMA, TARGET);
             assertNotNull(settings, "the original name must keep its settings row");
-            assertLockSettings(settings, 150, 40, 700);
+            assertLockSettings(settings, 150, 40, 5000);
             locker.rollback();
         } finally {
             dsl.execute("RESET lock_timeout");

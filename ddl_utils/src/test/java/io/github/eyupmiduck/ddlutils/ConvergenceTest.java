@@ -27,30 +27,6 @@ class ConvergenceTest extends PostgresTestBase {
     private static final String REFERENCED = "convergence_referenced";
     private static final String WORKER_STATEMENT_TIMEOUT = "15s";
 
-    private static void runConcurrently(List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(tasks.size());
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent convergence call did not finish within 30 s", e);
-                } catch (ExecutionException e) {
-                    fail("a concurrent convergence call failed: " + e.getCause(), e.getCause());
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     @BeforeEach
     void createTables() {
         createTestTable(REFERENCED, "id int PRIMARY KEY");
@@ -93,12 +69,8 @@ class ConvergenceTest extends PostgresTestBase {
      */
     @Test
     void dropColumnIfExistsUsesTableLockSettings() throws Exception {
-        try {
-            assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
-                    () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "note"));
-        } finally {
-            clearTableLockSettings(PUBLIC_SCHEMA, TARGET);
-        }
+        assertGivesUpWithTableLockSettings(PUBLIC_SCHEMA, TARGET, "ACCESS SHARE",
+                () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "note"));
     }
 
     /**
@@ -438,7 +410,7 @@ class ConvergenceTest extends PostgresTestBase {
                 }));
             }
 
-            awaitAdvisoryWaiters(lockKey, 2);
+            awaitAdvisoryWaiters(lockKey, 2, futures);
             assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "note_uq"),
                     "no worker may attach the constraint while the advisory key is held");
 
@@ -462,11 +434,22 @@ class ConvergenceTest extends PostgresTestBase {
                 """, PUBLIC_SCHEMA, TARGET, indexName)).longValue();
     }
 
-    private void awaitAdvisoryWaiters(long key, int expected) throws InterruptedException {
+    private void awaitAdvisoryWaiters(long key, int expected, List<Future<Void>> futures) throws Exception {
         long classId = key >>> 32;
         long objectId = key & 0xFFFFFFFFL;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
+            for (Future<Void> future : futures) {
+                if (future.isDone()) {
+                    try {
+                        future.get();
+                    } catch (ExecutionException e) {
+                        fail("a concurrent worker failed before waiting on the advisory key: "
+                                + e.getCause(), e.getCause());
+                    }
+                    fail("a concurrent worker finished before waiting on the advisory key");
+                }
+            }
             Integer waiting = dsl.fetchOne("""
                     SELECT count(*)::int AS waiters
                     FROM pg_locks
