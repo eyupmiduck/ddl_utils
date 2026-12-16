@@ -1,6 +1,7 @@
 package io.github.eyupmiduck.ddlutils;
 
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.records.ExplainLockSettingsRecord;
 import org.jooq.Record;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.AfterEach;
@@ -235,11 +236,10 @@ class QuotedIdentifierTest extends PostgresTestBase {
         assertNotNull(getTableLockSettings(SCHEMA, TABLE));
         assertLockSettings(getLockSettings(SCHEMA, TABLE),
                 DISTINCT_DDL_LOCK_TIMEOUT, DISTINCT_SLEEP_TIME, DISTINCT_STATEMENT_DURATION);
-        Record explained = dsl.fetchOne(
-                "SELECT source, ddl_lock_timeout FROM ddl_utils.explain_lock_settings(?, ?)",
-                SCHEMA, TABLE);
-        assertEquals("table", explained.get("source", String.class));
-        assertEquals(DISTINCT_DDL_LOCK_TIMEOUT, explained.get("ddl_lock_timeout", Integer.class));
+        ExplainLockSettingsRecord explained =
+                Routines.explainLockSettings(dsl.configuration(), SCHEMA, TABLE).getFirst();
+        assertEquals("table", explained.getSource());
+        assertEquals(DISTINCT_DDL_LOCK_TIMEOUT, explained.getDdlLockTimeout());
 
         long tableOid = relationOid(qualified(SCHEMA, TABLE));
         try (Connection holder = openTestConnection()) {

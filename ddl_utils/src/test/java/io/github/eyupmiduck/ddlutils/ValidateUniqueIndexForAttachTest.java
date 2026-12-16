@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -57,7 +58,7 @@ class ValidateUniqueIndexForAttachTest extends PostgresTestBase {
     }
 
     private void validate(String table, String index) {
-        dsl.execute("SELECT ddl_utils_lib.validate_unique_index_for_attach('" + PUBLIC_SCHEMA
-                + "', '" + table + "', '" + index + "', 'test')");
+        Routines.validateUniqueIndexForAttach(dsl.configuration(), PUBLIC_SCHEMA, table, index,
+                "test");
     }
 }

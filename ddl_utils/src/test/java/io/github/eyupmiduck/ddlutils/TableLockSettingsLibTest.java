@@ -73,6 +73,8 @@ class TableLockSettingsLibTest extends PostgresTestBase {
     }
 
     private Record settings(String schema, String table) {
+        // The composite return type ddl_utils.lock_settings is not generated as a
+        // UDT, so jOOQ cannot project its fields from the generated routine.
         Record row = dsl.fetchOne("""
                 SELECT ddl_lock_timeout, sleep_time, statement_duration
                 FROM ddl_utils_lib.table_lock_settings(?, ?)

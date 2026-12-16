@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -16,7 +17,7 @@ class AssertNonBlankElementsTest extends PostgresTestBase {
      */
     @Test
     void acceptsNonBlankElements() {
-        assertDoesNotThrow(() -> assertNonBlank("ARRAY['a', 'b']::ddl_utils.non_empty_text_array"));
+        assertDoesNotThrow(() -> assertNonBlank(new String[]{"a", "b"}));
     }
 
     /**
@@ -24,7 +25,7 @@ class AssertNonBlankElementsTest extends PostgresTestBase {
      */
     @Test
     void acceptsNullElements() {
-        assertDoesNotThrow(() -> assertNonBlank("ARRAY['a', NULL]::ddl_utils.non_empty_text_array"));
+        assertDoesNotThrow(() -> assertNonBlank(new String[]{"a", null}));
     }
 
     /**
@@ -32,7 +33,7 @@ class AssertNonBlankElementsTest extends PostgresTestBase {
      */
     @Test
     void rejectsBlankElement() {
-        assertSqlState("22023", () -> assertNonBlank("ARRAY['a', '   ']::ddl_utils.non_empty_text_array"));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"a", "   "}));
     }
 
     /**
@@ -42,11 +43,11 @@ class AssertNonBlankElementsTest extends PostgresTestBase {
      */
     @Test
     void rejectsNonSpaceWhitespace() {
-        assertSqlState("22023", () -> assertNonBlank("ARRAY[E'\\t']::ddl_utils.non_empty_text_array"));
-        assertSqlState("22023", () -> assertNonBlank("ARRAY[E'\\n']::ddl_utils.non_empty_text_array"));
-        assertSqlState("22023", () -> assertNonBlank("ARRAY[E'\\r']::ddl_utils.non_empty_text_array"));
-        assertSqlState("22023", () -> assertNonBlank("ARRAY[E'\\f']::ddl_utils.non_empty_text_array"));
-        assertSqlState("22023", () -> assertNonBlank("ARRAY[E'\\013']::ddl_utils.non_empty_text_array"));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"\t"}));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"\n"}));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"\r"}));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"\f"}));
+        assertSqlState("22023", () -> assertNonBlank(new String[]{"\u000b"}));
     }
 
     /**
@@ -55,13 +56,13 @@ class AssertNonBlankElementsTest extends PostgresTestBase {
      */
     @Test
     void rejectsZeroBasedArray() {
-        assertSqlState("22023",
-                () -> assertNonBlank("'[0:1]={a,b}'::ddl_utils.non_empty_text_array"));
+        assertSqlState("22023", () -> dsl.fetchOne("""
+                SELECT ddl_utils_lib.assert_non_blank_elements(
+                    '[0:1]={a,b}'::ddl_utils.non_empty_text_array, ?, ?)
+                """, "ctx", "label"));
     }
 
-    private void assertNonBlank(String valueExpression) {
-        dsl.fetchOne(
-                "SELECT ddl_utils_lib.assert_non_blank_elements(" + valueExpression + ", ?, ?)",
-                "ctx", "label");
+    private void assertNonBlank(String[] values) {
+        Routines.assertNonBlankElements(dsl.configuration(), values, "ctx", "label");
     }
 }

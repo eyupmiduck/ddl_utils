@@ -1,10 +1,14 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.records.PruneOrphanedLockSettingsRecord;
 import org.jooq.Record;
 import org.jooq.Result;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
+import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.SchemaLockSettings.SCHEMA_LOCK_SETTINGS;
+import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.TableLockSettings.TABLE_LOCK_SETTINGS;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -41,9 +45,9 @@ class PruneLockSettingsTest extends PostgresTestBase {
         setSchemaLockSettings(MISSING_SCHEMA, 7, 8, 9);
 
         Result<Record> rows = dsl.fetch("SELECT * FROM ddl_utils.prune_orphaned_lock_settings()");
-        assertNotNull(tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE));
-        assertEquals("would_delete", tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE)
-                .get("action", String.class));
+        Record table = tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE);
+        assertNotNull(table);
+        assertEquals("would_delete", table.get("action", String.class));
         assertFalse(hasSchemaRow(rows, MISSING_SCHEMA));
         assertFalse(hasTableRow(rows, MISSING_SCHEMA, "t"));
 
@@ -62,11 +66,11 @@ class PruneLockSettingsTest extends PostgresTestBase {
         setTableLockSettings(MISSING_SCHEMA, "t", 4, 5, 6);
         setSchemaLockSettings(MISSING_SCHEMA, 7, 8, 9);
 
-        Result<Record> rows = dsl.fetch(
-                "SELECT * FROM ddl_utils.prune_orphaned_lock_settings(false, false)");
-        assertNotNull(tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE));
-        assertEquals("deleted", tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE)
-                .get("action", String.class));
+        Result<PruneOrphanedLockSettingsRecord> rows =
+                Routines.pruneOrphanedLockSettings(dsl.configuration(), false, false);
+        PruneOrphanedLockSettingsRecord table = tableRow(rows, PUBLIC_SCHEMA, MISSING_TABLE);
+        assertNotNull(table);
+        assertEquals("deleted", table.getAction());
 
         assertFalse(tableSettingsExist(PUBLIC_SCHEMA, MISSING_TABLE));
         assertTrue(tableSettingsExist(MISSING_SCHEMA, "t"));
@@ -81,8 +85,8 @@ class PruneLockSettingsTest extends PostgresTestBase {
         setTableLockSettings(MISSING_SCHEMA, "t", 4, 5, 6);
         setSchemaLockSettings(MISSING_SCHEMA, 7, 8, 9);
 
-        Result<Record> rows = dsl.fetch(
-                "SELECT * FROM ddl_utils.prune_orphaned_lock_settings(false, true)");
+        Result<PruneOrphanedLockSettingsRecord> rows =
+                Routines.pruneOrphanedLockSettings(dsl.configuration(), false, true);
         assertFalse(tableSettingsExist(MISSING_SCHEMA, "t"));
         assertFalse(schemaSettingsExist(MISSING_SCHEMA));
         assertNotNull(tableRow(rows, MISSING_SCHEMA, "t"));
@@ -100,8 +104,8 @@ class PruneLockSettingsTest extends PostgresTestBase {
         dsl.execute("CREATE VIEW " + PUBLIC_SCHEMA + "." + VIEW_NAME + " AS SELECT 1 AS id");
         setTableLockSettings(PUBLIC_SCHEMA, VIEW_NAME, 4, 5, 6);
 
-        Result<Record> rows = dsl.fetch(
-                "SELECT * FROM ddl_utils.prune_orphaned_lock_settings(false, false)");
+        Result<PruneOrphanedLockSettingsRecord> rows =
+                Routines.pruneOrphanedLockSettings(dsl.configuration(), false, false);
 
         assertTrue(tableSettingsExist(PUBLIC_SCHEMA, REAL_TABLE));
         assertFalse(tableSettingsExist(PUBLIC_SCHEMA, VIEW_NAME));
@@ -110,7 +114,7 @@ class PruneLockSettingsTest extends PostgresTestBase {
         assertFalse(hasTableRow(rows, PUBLIC_SCHEMA, REAL_TABLE));
     }
 
-    private Record tableRow(Result<Record> rows, String schema, String table) {
+    private <R extends Record> R tableRow(Result<R> rows, String schema, String table) {
         return rows.stream()
                 .filter(row -> "table".equals(row.get("level", String.class)))
                 .filter(row -> schema.equals(row.get("schema_name", String.class)))
@@ -119,24 +123,27 @@ class PruneLockSettingsTest extends PostgresTestBase {
                 .orElse(null);
     }
 
-    private boolean hasTableRow(Result<Record> rows, String schema, String table) {
-        return tableRow(rows, schema, table) != null;
+    private boolean hasTableRow(Result<? extends Record> rows, String schema, String table) {
+        return rows.stream()
+                .anyMatch(row -> "table".equals(row.get("level", String.class))
+                        && schema.equals(row.get("schema_name", String.class))
+                        && table.equals(row.get("table_name", String.class)));
     }
 
-    private boolean hasSchemaRow(Result<Record> rows, String schema) {
+    private boolean hasSchemaRow(Result<? extends Record> rows, String schema) {
         return rows.stream()
                 .anyMatch(row -> "schema".equals(row.get("level", String.class))
                         && schema.equals(row.get("schema_name", String.class)));
     }
 
     private boolean tableSettingsExist(String schema, String table) {
-        return dsl.fetchOne(
-                "SELECT 1 FROM ddl_utils.table_lock_settings WHERE schema_name = ? AND table_name = ?",
-                schema, table) != null;
+        return dsl.fetchExists(TABLE_LOCK_SETTINGS,
+                TABLE_LOCK_SETTINGS.SCHEMA_NAME.eq(schema)
+                        .and(TABLE_LOCK_SETTINGS.TABLE_NAME.eq(table)));
     }
 
     private boolean schemaSettingsExist(String schema) {
-        return dsl.fetchOne(
-                "SELECT 1 FROM ddl_utils.schema_lock_settings WHERE schema_name = ?", schema) != null;
+        return dsl.fetchExists(SCHEMA_LOCK_SETTINGS,
+                SCHEMA_LOCK_SETTINGS.SCHEMA_NAME.eq(schema));
     }
 }

@@ -1,5 +1,8 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
+import org.jooq.ExecuteContext;
+import org.jooq.ExecuteListener;
 import org.jooq.Record;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
@@ -7,7 +10,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.time.OffsetDateTime;
@@ -151,21 +153,22 @@ class MoveTableLockSettingsTest extends PostgresTestBase {
      * replacement warning is emitted only when it is true.
      */
     private List<String> moveAndCollectWarnings(String oldName, String newName) throws SQLException {
-        try (Connection connection = openTestConnection();
-             PreparedStatement statement = connection.prepareStatement(
-                     "SELECT ddl_utils.move_table_lock_settings(?, ?, ?)")) {
-            statement.setString(1, PUBLIC_SCHEMA);
-            statement.setString(2, oldName);
-            statement.setString(3, newName);
-            statement.execute();
-
-            List<String> messages = new ArrayList<>();
-            for (SQLWarning warning = statement.getWarnings(); warning != null;
-                 warning = warning.getNextWarning()) {
-                messages.add(warning.getMessage());
+        List<String> messages = new ArrayList<>();
+        ExecuteListener warnings = new ExecuteListener() {
+            @Override
+            public void warning(ExecuteContext ctx) {
+                for (SQLWarning warning = ctx.sqlWarning(); warning != null;
+                     warning = warning.getNextWarning()) {
+                    messages.add(warning.getMessage());
+                }
             }
-            return messages;
+        };
+        try (Connection connection = openTestConnection()) {
+            org.jooq.Configuration configuration =
+                    DSL.using(connection, SQLDialect.POSTGRES).configuration().derive(warnings);
+            Routines.moveTableLockSettings(configuration, PUBLIC_SCHEMA, oldName, newName);
         }
+        return messages;
     }
 
     /**

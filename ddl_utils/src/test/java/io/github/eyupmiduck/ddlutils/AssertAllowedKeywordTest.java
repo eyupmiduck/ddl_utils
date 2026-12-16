@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
@@ -16,11 +17,11 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
      */
     @Test
     void acceptsAllowedKeyword() {
-        assertDoesNotThrow(() -> assertAllowedKeyword("ALWAYS", "ARRAY['always', 'by default']"));
-        assertDoesNotThrow(() -> assertAllowedKeyword("by default", "ARRAY['always', 'by default']"));
-        assertDoesNotThrow(() -> assertAllowedKeyword("LZ4", "ARRAY['pglz', 'lz4', 'default']"));
+        assertDoesNotThrow(() -> assertAllowedKeyword("ALWAYS", "always", "by default"));
+        assertDoesNotThrow(() -> assertAllowedKeyword("by default", "always", "by default"));
+        assertDoesNotThrow(() -> assertAllowedKeyword("LZ4", "pglz", "lz4", "default"));
         // The allow-list entries are matched case-insensitively too.
-        assertDoesNotThrow(() -> assertAllowedKeyword("always", "ARRAY['ALWAYS', 'By Default']"));
+        assertDoesNotThrow(() -> assertAllowedKeyword("always", "ALWAYS", "By Default"));
     }
 
     /**
@@ -31,14 +32,10 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
      */
     @Test
     void rejectsDisallowedKeyword() {
-        assertSqlState("22023",
-                () -> assertAllowedKeyword("sometimes", "ARRAY['always', 'by default']"));
-        assertSqlState("22023",
-                () -> assertAllowedKeyword("alwaysx", "ARRAY['always', 'by default']"));
-        assertSqlState("22023",
-                () -> assertAllowedKeyword("alway", "ARRAY['always', 'by default']"));
-        assertSqlState("22023",
-                () -> assertAllowedKeyword("always ", "ARRAY['always', 'by default']"));
+        assertSqlState("22023", () -> assertAllowedKeyword("sometimes", "always", "by default"));
+        assertSqlState("22023", () -> assertAllowedKeyword("alwaysx", "always", "by default"));
+        assertSqlState("22023", () -> assertAllowedKeyword("alway", "always", "by default"));
+        assertSqlState("22023", () -> assertAllowedKeyword("always ", "always", "by default"));
     }
 
     /**
@@ -48,7 +45,7 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
      */
     @Test
     void rejectsNullValueThroughTheDomain() {
-        assertDomainViolation(() -> assertAllowedKeyword((String) null, "ARRAY['always']"));
+        assertDomainViolation(() -> assertAllowedKeyword(null, "always"));
     }
 
     /**
@@ -58,7 +55,7 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
     @Test
     void messageEchoesTheAllowList() {
         DataAccessException failure = assertThrows(DataAccessException.class,
-                () -> assertAllowedKeyword("sometimes", "ARRAY['always', 'by default']"));
+                () -> assertAllowedKeyword("sometimes", "always", "by default"));
 
         assertEquals("22023", failure.sqlState());
         assertTrue(failure.getMessage().contains("allowed: {always,\"by default\"}"),
@@ -71,14 +68,12 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
      */
     @Test
     void rejectsNullOrEmptyAllowList() {
-        assertSqlState("22023", () -> assertAllowedKeyword("always", "NULL::text[]"));
-        assertSqlState("22023", () -> assertAllowedKeyword("always", "ARRAY[]::text[]"));
-        assertSqlState("22023", () -> assertAllowedKeyword("always", "ARRAY[NULL]::text[]"));
+        assertSqlState("22023", () -> assertAllowedKeyword("always", (String[]) null));
+        assertSqlState("22023", () -> assertAllowedKeyword("always", new String[0]));
+        assertSqlState("22023", () -> assertAllowedKeyword("always", new String[]{null}));
     }
 
-    private void assertAllowedKeyword(String value, String allowedExpression) {
-        dsl.fetchOne(
-                "SELECT ddl_utils_lib.assert_allowed_keyword(?, " + allowedExpression + ", ?)",
-                value, "ctx");
+    private void assertAllowedKeyword(String value, String... allowed) {
+        Routines.assertAllowedKeyword(dsl.configuration(), value, allowed, "ctx");
     }
 }

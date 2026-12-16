@@ -426,12 +426,13 @@ class ConvergenceTest extends PostgresTestBase {
     }
 
     private long addUniqueConstraintLockKey(String indexName) {
-        return ((Number) dsl.fetchValue("""
-                SELECT ddl_utils_lib.operation_lock_key(
-                    'ddl_utils_lib.add_constraint_using_index_if_absent',
-                    ARRAY [pg_catalog.format('%I.%I', ?, ?), pg_catalog.format('%I', ?)]
-                        ::ddl_utils.non_empty_non_null_text_array)
-                """, PUBLIC_SCHEMA, TARGET, indexName)).longValue();
+        return dsl.fetchValue(
+                io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines.operationLockKey(
+                        DSL.val("ddl_utils_lib.add_constraint_using_index_if_absent"),
+                        DSL.field("ARRAY[pg_catalog.format('%I.%I', {0}, {1}),"
+                                        + " pg_catalog.format('%I', {2})]"
+                                        + "::ddl_utils.non_empty_non_null_text_array",
+                                Object.class, PUBLIC_SCHEMA, TARGET, indexName)));
     }
 
     private void awaitAdvisoryWaiters(long key, int expected, List<Future<Void>> futures) throws Exception {

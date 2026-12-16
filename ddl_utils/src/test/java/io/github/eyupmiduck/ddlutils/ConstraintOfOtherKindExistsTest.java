@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,7 +69,7 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
     }
 
     private boolean otherKind(String constraint, String contype) {
-        return evaluate("ddl_utils_lib.constraint_of_other_kind_exists('" + PUBLIC_SCHEMA + "."
-                + TABLE + "'::regclass, '" + constraint + "', '" + contype + "')", Boolean.class);
+        return Routines.constraintOfOtherKindExists(dsl.configuration(),
+                PUBLIC_SCHEMA + "." + TABLE, constraint, contype);
     }
 }

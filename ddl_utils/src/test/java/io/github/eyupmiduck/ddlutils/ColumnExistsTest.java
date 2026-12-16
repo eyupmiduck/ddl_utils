@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,7 +43,6 @@ class ColumnExistsTest extends PostgresTestBase {
     }
 
     private boolean columnExists(String table, String column) {
-        return evaluate("ddl_utils_lib.column_exists('" + PUBLIC_SCHEMA + "." + table
-                + "'::regclass, '" + column + "')", Boolean.class);
+        return Routines.columnExists(dsl.configuration(), PUBLIC_SCHEMA + "." + table, column);
     }
 }

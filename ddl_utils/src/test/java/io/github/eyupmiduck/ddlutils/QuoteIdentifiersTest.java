@@ -1,5 +1,6 @@
 package io.github.eyupmiduck.ddlutils;
 
+import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +19,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void joinsIdentifiersInOrder() {
         assertEquals("b, a, c",
-                quoteIdentifiers("ARRAY['b', 'a', 'c']::ddl_utils.non_empty_non_null_text_array"));
+                quoteIdentifiers(new String[]{"b", "a", "c"}));
     }
 
     /**
@@ -27,7 +28,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void quotesIdentifiersThatNeedIt() {
         assertEquals("\"weird name\"",
-                quoteIdentifiers("ARRAY['weird name']::ddl_utils.non_empty_non_null_text_array"));
+                quoteIdentifiers(new String[]{"weird name"}));
     }
 
     /**
@@ -37,8 +38,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void appliesPrefixToEveryElement() {
         assertEquals("DROP COLUMN a, DROP COLUMN b",
-                quoteIdentifiers("ARRAY['a', 'b']::ddl_utils.non_empty_non_null_text_array",
-                        "DROP COLUMN "));
+                quoteIdentifiers(new String[]{"a", "b"}, "DROP COLUMN "));
     }
 
     /**
@@ -47,10 +47,8 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void rejectsBlankElement() {
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY['a', '  ']::ddl_utils.non_empty_non_null_text_array"));
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[E'\\t\\n']::ddl_utils.non_empty_non_null_text_array"));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"a", "  "}));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"a", "\t\n"}));
     }
 
     /**
@@ -59,10 +57,9 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void rejectsOverlongElement() {
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"a".repeat(64)}));
         assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[repeat('a', 64)]::ddl_utils.non_empty_non_null_text_array"));
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[repeat('a', 63), repeat('b', 64)]::ddl_utils.non_empty_non_null_text_array"));
+                new String[]{"a".repeat(63), "b".repeat(64)}));
     }
 
     /**
@@ -73,8 +70,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     void acceptsExactly63Bytes() {
         String value = "a".repeat(63);
 
-        assertEquals(value, quoteIdentifiers(
-                "ARRAY[repeat('a', 63)]::ddl_utils.non_empty_non_null_text_array"));
+        assertEquals(value, quoteIdentifiers(new String[]{value}));
     }
 
     /**
@@ -84,7 +80,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void rejectsMultibyteOverlongElement() {
         assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[repeat('\u00e9', 32)]::ddl_utils.non_empty_non_null_text_array"));
+                new String[]{"\u00e9".repeat(32)}));
     }
 
     /**
@@ -94,8 +90,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void appliesPrefixAndQuotes() {
         assertEquals("DROP COLUMN \"Mixed Name\"",
-                quoteIdentifiers("ARRAY['Mixed Name']::ddl_utils.non_empty_non_null_text_array",
-                        "DROP COLUMN "));
+                quoteIdentifiers(new String[]{"Mixed Name"}, "DROP COLUMN "));
     }
 
     /**
@@ -105,8 +100,12 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void appliesDefaultEmptyPrefix() {
-        assertEquals("a, b", quoteIdentifiersDefault(
-                "ARRAY['a', 'b']::ddl_utils.non_empty_non_null_text_array"));
+        // The generated jOOQ routine requires every parameter, so omitting the
+        // prefix to exercise the SQL default needs a direct query.
+        assertEquals("a, b", dsl.fetchOne(
+                        "SELECT ddl_utils_lib.quote_identifiers("
+                                + "ARRAY['a', 'b']::ddl_utils.non_empty_non_null_text_array)")
+                .get(0, String.class));
     }
 
     /**
@@ -115,8 +114,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void rejectsEmptyIdentifier() {
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY['']::ddl_utils.non_empty_non_null_text_array"));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{""}));
     }
 
     /**
@@ -125,12 +123,9 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void rejectsAllTrimCharacters() {
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[E'\\r']::ddl_utils.non_empty_non_null_text_array"));
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[E'\\f']::ddl_utils.non_empty_non_null_text_array"));
-        assertSqlState("22023", () -> quoteIdentifiers(
-                "ARRAY[E'\\013']::ddl_utils.non_empty_non_null_text_array"));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"\r"}));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"\f"}));
+        assertSqlState("22023", () -> quoteIdentifiers(new String[]{"\u000b"}));
     }
 
     /**
@@ -139,8 +134,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void rejectsNullPrefixThroughTheDomain() {
-        assertSqlState("23502", () -> quoteIdentifiers(
-                "ARRAY['a']::ddl_utils.non_empty_non_null_text_array", null));
+        assertSqlState("23502", () -> quoteIdentifiers(new String[]{"a"}, null));
     }
 
     /**
@@ -149,8 +143,8 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void overlongErrorNamesTheOffenderAndLength() {
-        DataAccessException failure = assertThrows(DataAccessException.class, () -> quoteIdentifiers(
-                "ARRAY[repeat('a', 63), repeat('b', 64)]::ddl_utils.non_empty_non_null_text_array"));
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> quoteIdentifiers(new String[]{"a".repeat(63), "b".repeat(64)}));
 
         assertEquals("22023", failure.sqlState());
         assertTrue(failure.getMessage().contains("b".repeat(64)),
@@ -164,29 +158,19 @@ class QuoteIdentifiersTest extends PostgresTestBase {
      */
     @Test
     void blankErrorNamesTheOffender() {
-        DataAccessException failure = assertThrows(DataAccessException.class, () -> quoteIdentifiers(
-                "ARRAY['a', E'\\t ']::ddl_utils.non_empty_non_null_text_array"));
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> quoteIdentifiers(new String[]{"a", "\t "}));
 
         assertEquals("22023", failure.sqlState());
         assertTrue(failure.getMessage().contains("<\t >"),
                 () -> "the message should name the offending element: " + failure.getMessage());
     }
 
-    private String quoteIdentifiers(String valueExpression) {
-        return quoteIdentifiers(valueExpression, "");
+    private String quoteIdentifiers(String[] values) {
+        return quoteIdentifiers(values, "");
     }
 
-    private String quoteIdentifiersDefault(String valueExpression) {
-        // valueExpression is a compile-time literal supplied by the test.
-        return dsl.fetchOne(
-                        "SELECT ddl_utils_lib.quote_identifiers(" + valueExpression + ")")
-                .get(0, String.class);
-    }
-
-    private String quoteIdentifiers(String valueExpression, String prefix) {
-        // valueExpression is a compile-time literal supplied by the test.
-        return dsl.fetchOne(
-                        "SELECT ddl_utils_lib.quote_identifiers(" + valueExpression + ", ?)", prefix)
-                .get(0, String.class);
+    private String quoteIdentifiers(String[] values, String prefix) {
+        return Routines.quoteIdentifiers(dsl.configuration(), values, prefix);
     }
 }
