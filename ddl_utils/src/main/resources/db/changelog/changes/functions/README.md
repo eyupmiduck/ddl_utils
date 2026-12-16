@@ -1151,11 +1151,13 @@ EXCLUSIVE`, which does not block DML).
 
 Both `LOCK TABLE`s run inside one `execute_with_lock_retry` attempt (its
 exception subtransaction), with each table's `lock_timeout` set immediately
-before its own `LOCK`. A timeout on the second lock rolls back the whole attempt
-and releases the first lock before the sleep, so the already-locked table is not
-held while the second table's retry budget runs down. Attempts use the stricter
-(smallest) `statement_duration` and `sleep_time` from the two tables and report
-both relation names in the `55P03` error. Missing relations are reported by
+before its own `LOCK`; the runner's own `i_ddl_lock_timeout` is overridden
+before any lock is requested, so each per-table timeout is authoritative. A
+timeout on the second lock rolls back the whole attempt and releases the first
+lock before the sleep, so the already-locked table is not held while the second
+table's retry budget runs down. Attempts use the stricter (smallest)
+`statement_duration` and `sleep_time` from the two tables and report both
+relation names in the `55P03` error. Missing relations are reported by
 `LOCK TABLE` with PostgreSQL's native `3F000`/`42P01`; over-long identifiers are
 rejected with `22023`.
 
@@ -1219,9 +1221,11 @@ primary key or unique constraint that a foreign key references fails with
 When the target is a foreign key, dropping it takes `ACCESS EXCLUSIVE` on the
 referenced table too; the lib helper pre-locks both tables atomically with the
 same settings, and `ddl_utils.drop_constraint` resolves each table's own
-settings and pre-locks both with them in OID order. On PostgreSQL 18+, a
-not-null constraint (`contype = 'n'`) is rejected with `0A000` pointing at
-`ddl_utils.drop_not_null`, so the generic helper cannot silently make the
+settings and pre-locks both with them in OID order. The lib helper skips its
+own pre-lock when the transaction already holds `ACCESS EXCLUSIVE` on both
+tables (as the wrapper does after resolving per-table settings). On PostgreSQL
+18+, a not-null constraint (`contype = 'n'`) is rejected with `0A000` pointing
+at `ddl_utils.drop_not_null`, so the generic helper cannot silently make the
 column nullable.
 
 ###
@@ -1243,7 +1247,8 @@ concurrent external drop is also a no-op. It keeps `RESTRICT` semantics: a
 dependent foreign key still fails with `2BP01`. When the existing constraint
 is a foreign key, it pre-locks the referenced table too (`ACCESS EXCLUSIVE`):
 the lib helper uses one settings set for both, and the `ddl_utils` wrapper
-resolves each table's own settings. On PostgreSQL 18+, a not-null constraint
+resolves each table's own settings and pre-locks both first (so the lib helper
+skips its duplicate pre-lock). On PostgreSQL 18+, a not-null constraint
 (`contype = 'n'`) is rejected with `0A000` instead of being dropped.
 
 ###

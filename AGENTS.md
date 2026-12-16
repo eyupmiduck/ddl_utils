@@ -274,13 +274,16 @@ Liquibase section.
   `triggers-rollback/` from the `NNN-` file-name rule, like `functions/`.
 - Prefer changes that are safe to deploy against a live database.
 - Consider rollback and idempotency where appropriate.
-- Every released schema changeset is frozen: never edit its id, SQL, rollback
-  or attributes; add a new changeset for schema work. Routine, procedure and
-  trigger changesets are the `runOnChange` exception: edit the object file and
-  its paired rollback in place, keep the changeset id/path/attributes fixed, and
-  do not add versioned copies. A changeset added since the last release may be
-  edited until the release that publishes it, then it is frozen (or, for a
-  `runOnChange` object changeset, editable in place).
+- Every released schema changeset is frozen: never edit its id, forward SQL or
+  attributes; add a new changeset for schema work. Rollback SQL may be
+  corrected for privilege hardening (for example to keep PUBLIC from re-gaining
+  access); Liquibase checksums cover the changes, not the rollback, so existing
+  databases are unaffected. Routine, procedure and trigger changesets are the
+  `runOnChange` exception: edit the object file and its paired rollback in
+  place, keep the changeset id/path/attributes fixed, and do not add versioned
+  copies. A changeset added since the last release may be edited until the
+  release that publishes it, then it is frozen (or, for a `runOnChange` object
+  changeset, editable in place).
 - Liquibase's tracking tables are kept out of the application schemas: they live
   in a dedicated `liquibase` schema as `ddl_utils_databasechangelog` and
   `ddl_utils_databasechangeloglock`. Every entry point sets this — the jOOQ

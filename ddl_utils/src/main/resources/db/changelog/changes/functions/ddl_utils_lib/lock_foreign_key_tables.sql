@@ -29,7 +29,6 @@ DECLARE
     l_second_name       text;
     l_second_mode       text;
     l_second_timeout    integer;
-    l_combined_timeout  integer;
     l_combined_sleep    integer;
     l_combined_duration integer;
     l_pair_statement    text;
@@ -142,13 +141,15 @@ BEGIN
 
     -- Both LOCK TABLEs run in one execute_with_lock_retry attempt, inside its
     -- exception subtransaction. Setting lock_timeout per table just before its
-    -- own LOCK keeps each table's timeout, while a timeout on the second LOCK
-    -- rolls the whole attempt back and releases the first lock before the
-    -- sleep: the already-locked table does not stay blocked for the other
-    -- table's full retry budget. The attempt is charged against the stricter
-    -- (smaller) of the two retry budgets and sleeps, so neither table's
-    -- settings are exceeded and the tighter table's deadline is honoured.
-    l_combined_timeout := LEAST(i_ddl_lock_timeout, i_referenced_ddl_lock_timeout);
+    -- own LOCK keeps each table's timeout; the runner's lock_timeout is
+    -- replaced by the first SET LOCAL before any lock is requested, so
+    -- i_ddl_lock_timeout here is only the runner's initial contract value and
+    -- never bounds a wait. A timeout on the second LOCK rolls the whole attempt
+    -- back and releases the first lock before the sleep: the already-locked
+    -- table does not stay blocked for the other table's full retry budget. The
+    -- attempt is charged against the stricter (smaller) of the two retry
+    -- budgets and sleeps, so neither table's settings are exceeded and the
+    -- tighter table's deadline is honoured.
     l_combined_sleep := LEAST(i_sleep_time, i_referenced_sleep_time);
     l_combined_duration := LEAST(i_statement_duration, i_referenced_statement_duration);
 
@@ -168,7 +169,7 @@ BEGIN
             i_context => pg_catalog.format(
                     'ddl_utils_lib.lock_foreign_key_tables: could not acquire locks on %s and %s',
                     l_source_name, l_referenced_name),
-            i_ddl_lock_timeout => l_combined_timeout,
+            i_ddl_lock_timeout => i_ddl_lock_timeout,
             i_sleep_time => l_combined_sleep,
             i_statement_duration => l_combined_duration
             );

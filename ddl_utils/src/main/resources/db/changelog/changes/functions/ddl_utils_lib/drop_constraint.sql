@@ -12,9 +12,11 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.drop_constraint(
 AS
 $$
 DECLARE
-    l_relation      regclass;
+    l_relation          regclass;
+    l_referenced_oid    oid;
     l_referenced_schema text;
     l_referenced_table  text;
+    l_tables_prelocked  boolean;
 BEGIN
     -- PostgreSQL truncates an over-long identifier with only a NOTICE, so the
     -- emitted constraint name could silently differ from the requested one.
@@ -27,7 +29,9 @@ BEGIN
     -- addition to the altered table. When this helper is called directly (with
     -- one settings set), pre-lock both tables atomically so the referenced
     -- table's wait is bounded too; ddl_utils.drop_constraint resolves each
-    -- table's own settings and pre-locks them before delegating.
+    -- table's own settings and pre-locks them before delegating. Skip the
+    -- second pre-lock when this transaction already holds ACCESS EXCLUSIVE on
+    -- both tables (as the wrapper does).
     IF pg_catalog.octet_length(i_schema_name) <= 63
         AND pg_catalog.octet_length(i_table_name) <= 63 THEN
         l_relation := pg_catalog.to_regclass(
@@ -47,8 +51,8 @@ BEGIN
                     USING ERRCODE = '0A000';
             END IF;
 
-            SELECT rn.nspname::text, rc.relname::text
-            INTO l_referenced_schema, l_referenced_table
+            SELECT rc.oid, rn.nspname::text, rc.relname::text
+            INTO l_referenced_oid, l_referenced_schema, l_referenced_table
             FROM pg_catalog.pg_constraint AS c
                      JOIN pg_catalog.pg_class AS rc ON rc.oid = c.confrelid
                      JOIN pg_catalog.pg_namespace AS rn ON rn.oid = rc.relnamespace
@@ -58,20 +62,31 @@ BEGIN
               AND c.confrelid <> c.conrelid;
 
             IF FOUND THEN
-                PERFORM ddl_utils_lib.lock_foreign_key_tables(
-                        i_schema_name => i_schema_name,
-                        i_table_name => i_table_name,
-                        i_lock_mode => 'access exclusive',
-                        i_ddl_lock_timeout => i_ddl_lock_timeout,
-                        i_sleep_time => i_sleep_time,
-                        i_statement_duration => i_statement_duration,
-                        i_referenced_schema_name => l_referenced_schema,
-                        i_referenced_table_name => l_referenced_table,
-                        i_referenced_lock_mode => 'access exclusive',
-                        i_referenced_ddl_lock_timeout => i_ddl_lock_timeout,
-                        i_referenced_sleep_time => i_sleep_time,
-                        i_referenced_statement_duration => i_statement_duration
-                        );
+                l_tables_prelocked := (
+                    SELECT count(DISTINCT l.relation) = 2
+                    FROM pg_catalog.pg_locks AS l
+                    WHERE l.pid = pg_catalog.pg_backend_pid()
+                      AND l.locktype = 'relation'
+                      AND l.granted
+                      AND l.mode = 'AccessExclusiveLock'
+                      AND l.relation IN (l_relation::oid, l_referenced_oid)
+                );
+                IF NOT l_tables_prelocked THEN
+                    PERFORM ddl_utils_lib.lock_foreign_key_tables(
+                            i_schema_name => i_schema_name,
+                            i_table_name => i_table_name,
+                            i_lock_mode => 'access exclusive',
+                            i_ddl_lock_timeout => i_ddl_lock_timeout,
+                            i_sleep_time => i_sleep_time,
+                            i_statement_duration => i_statement_duration,
+                            i_referenced_schema_name => l_referenced_schema,
+                            i_referenced_table_name => l_referenced_table,
+                            i_referenced_lock_mode => 'access exclusive',
+                            i_referenced_ddl_lock_timeout => i_ddl_lock_timeout,
+                            i_referenced_sleep_time => i_sleep_time,
+                            i_referenced_statement_duration => i_statement_duration
+                            );
+                END IF;
             END IF;
         END IF;
     END IF;
