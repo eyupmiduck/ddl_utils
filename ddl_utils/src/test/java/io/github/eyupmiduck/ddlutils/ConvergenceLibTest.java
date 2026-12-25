@@ -64,6 +64,11 @@ class ConvergenceLibTest extends PostgresTestBase {
         assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
                 () -> Routines.dropColumnIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "absent",
                         100, 10, 200));
+
+        assertFalse(hasColumn(PUBLIC_SCHEMA, TARGET, "absent"),
+                "the no-op must not create the absent column");
+        assertTrue(hasColumn(PUBLIC_SCHEMA, TARGET, "note"),
+                "the no-op must leave the existing columns untouched");
     }
 
     /**
@@ -75,6 +80,11 @@ class ConvergenceLibTest extends PostgresTestBase {
         assertSucceedsWhileTableLocked(PUBLIC_SCHEMA, TARGET,
                 () -> Routines.dropConstraintIfExists(dsl.configuration(), PUBLIC_SCHEMA, TARGET,
                         "absent_constraint", 100, 10, 200));
+
+        assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "absent_constraint"),
+                "the no-op must not create the absent constraint");
+        assertTrue(hasColumn(PUBLIC_SCHEMA, TARGET, "note"),
+                "the no-op must leave the table untouched");
     }
 
     /**

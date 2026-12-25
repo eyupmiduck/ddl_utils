@@ -466,6 +466,9 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @param tables the schema-qualified table names
      */
     protected void assertNoRelationLocks(int pid, String... tables) {
+        if (tables.length == 0) {
+            throw new IllegalArgumentException("at least one table is required");
+        }
         for (String table : tables) {
             long oid = relationOid(table);
             Boolean locked = dsl.fetchOne("""

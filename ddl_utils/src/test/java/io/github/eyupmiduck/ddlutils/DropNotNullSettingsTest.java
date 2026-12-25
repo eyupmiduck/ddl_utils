@@ -41,5 +41,7 @@ class DropNotNullSettingsTest extends SingleTableTest {
     void dropNotNullUsesTableLockSettings() throws Exception {
         assertUsesTableLockSettings(
                 () -> Routines.dropNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note"));
+
+        assertNotNullable(PUBLIC_SCHEMA, target(), "note");
     }
 }
