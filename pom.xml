@@ -33,7 +33,7 @@
         <jooq.version>3.21.10</jooq.version>
         <jakarta-xml-bind.version>4.0.6</jakarta-xml-bind.version>
         <testcontainers-jooq-codegen.version>0.0.5</testcontainers-jooq-codegen.version>
-        <liquibase-validation.version>1.17.0</liquibase-validation.version>
+        <liquibase-validation.version>1.17.1</liquibase-validation.version>
         <flatten.version>1.10.1</flatten.version>
         <skip.sqlfluff>false</skip.sqlfluff>
         <sqlfluff.executable>sqlfluff</sqlfluff.executable>
