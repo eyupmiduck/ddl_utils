@@ -10,7 +10,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.*;
@@ -869,37 +868,6 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
                 """, name, TARGET, PUBLIC_SCHEMA);
         assertNotNull(row, () -> "foreign key not found: " + PUBLIC_SCHEMA + "." + TARGET + "." + name);
         return row;
-    }
-
-    /**
-     * Runs the tasks on a fixed pool and waits at most 30 s for each, cancelling
-     * every worker on timeout and always shutting the pool down, so a blocked
-     * procedure cannot hang the build.
-     *
-     * @param workers the pool size
-     * @param tasks   the worker tasks
-     * @throws Exception the first worker failure, or the timeout failure
-     */
-    private void runConcurrently(int workers, List<Callable<Void>> tasks) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(workers);
-        List<Future<Void>> futures = new ArrayList<>();
-        try {
-            for (Callable<Void> task : tasks) {
-                futures.add(pool.submit(task));
-            }
-            for (Future<Void> future : futures) {
-                try {
-                    future.get(30, TimeUnit.SECONDS);
-                } catch (TimeoutException e) {
-                    for (Future<Void> pending : futures) {
-                        pending.cancel(true);
-                    }
-                    fail("a concurrent ensure_foreign_key call did not finish within 30 s", e);
-                }
-            }
-        } finally {
-            pool.shutdownNow();
-        }
     }
 
     private void callEnsureForeignKey(String name) {
