@@ -5,11 +5,15 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.assert_equal_cardinality(
 )
     RETURNS void
     LANGUAGE plpgsql
-    IMMUTABLE
+    STABLE
     SECURITY INVOKER
 AS
 $$
 BEGIN
+    -- STABLE, not IMMUTABLE: like ddl_utils_lib.assert_one_based, this routine
+    -- raises, and an IMMUTABLE label would let the planner fold a constant call
+    -- and raise 22023 at plan time for a branch that never runs. The body uses
+    -- only immutable functions, so STABLE loses nothing but that risk.
     -- Two NULL arrays both have a NULL cardinality, so IS DISTINCT FROM alone
     -- would accept them; reject a NULL array explicitly (cardinality is
     -- undefined for it).
