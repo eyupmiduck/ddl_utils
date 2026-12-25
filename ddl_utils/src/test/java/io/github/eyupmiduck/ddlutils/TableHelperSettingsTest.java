@@ -99,7 +99,8 @@ class TableHelperSettingsTest extends PostgresTestBase {
 
         Routines.addForeignKey(dsl.configuration(), PUBLIC_SCHEMA, TARGET, "fk_parent",
                 new String[]{"parent_id"}, PUBLIC_SCHEMA, REFERENCED, new String[]{"id"});
-        assertTrue(constraintExists(PUBLIC_SCHEMA, "fk_parent"));
+        assertTrue(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_parent"),
+                "the foreign key must be created on the target table, not merely somewhere in the schema");
     }
 
     /**

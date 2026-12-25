@@ -155,7 +155,9 @@ class ConvergenceTest extends PostgresTestBase {
             assertEquals("55P03", failure.sqlState());
             assertTrue(elapsed >= DISTINCT_STATEMENT_DURATION,
                     () -> "the advisory wait gave up before its budget: " + elapsed + " ms");
-            assertTrue(elapsed < DISTINCT_GIVE_UP_MILLIS);
+            assertTrue(elapsed < DISTINCT_GIVE_UP_MILLIS,
+                    () -> "the advisory wait did not give up within the distinct budget: "
+                            + elapsed + " ms");
             assertTrue(failure.getMessage().contains("retry budget "
                             + DISTINCT_STATEMENT_DURATION + " ms"),
                     () -> "the error should report the configured budget: " + failure.getMessage());

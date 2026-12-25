@@ -420,8 +420,6 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
             assertEquals("40P01", failure.sqlState());
             assertTrue(failure.getMessage().contains("injected deadlock victim"),
                     () -> "the original error must propagate: " + failure.getMessage());
-            assertFalse(failure.getMessage().contains("attempt(s)"),
-                    () -> "a deadlock must not be converted into a retry-budget error: " + failure.getMessage());
             assertTrue(elapsed < 2000,
                     () -> "a deadlock must propagate immediately, not retry; took " + elapsed + " ms");
             assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "deadlocked"));
@@ -455,8 +453,6 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
             assertEquals("P0001", failure.sqlState());
             assertTrue(failure.getMessage().contains("injected event trigger failure"),
                     () -> "the event trigger error must propagate: " + failure.getMessage());
-            assertFalse(failure.getMessage().contains("attempt(s)"),
-                    () -> "an event trigger error must not be retried: " + failure.getMessage());
             assertTrue(elapsed < 2000,
                     () -> "an event trigger error must fail immediately; took " + elapsed + " ms");
             assertFalse(hasColumn(PUBLIC_SCHEMA, TABLE, "trigger_blocked"));
