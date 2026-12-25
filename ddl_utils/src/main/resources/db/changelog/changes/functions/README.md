@@ -840,7 +840,8 @@ RETURNS void
 
 `SECURITY INVOKER`. Builds one `ADD COLUMN` clause per element and applies them
 in a single `ALTER TABLE` (all-or-nothing) via `alter_table`. Validates array
-lengths, blank names/types, that each type resolves to a single SQL type (`to_regtype`), and that no default has a
+lengths, blank names/types, duplicate column names (22023), that each type
+resolves to a single SQL type (`to_regtype`), and that no default has a
 top-level comma.
 
 ###
