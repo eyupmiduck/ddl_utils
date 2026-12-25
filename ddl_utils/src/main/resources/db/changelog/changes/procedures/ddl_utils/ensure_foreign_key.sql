@@ -159,14 +159,20 @@ BEGIN
             i_context => 'ddl_utils.ensure_foreign_key');
 
     -- Even a NOT VALID foreign key requires the referenced columns to be
-    -- covered by a unique index (a PRIMARY KEY/UNIQUE constraint or a bare
-    -- unique index). Without this guard the generic "there is no unique
-    -- constraint matching given keys" comes from ALTER TABLE instead.
+    -- covered by a non-deferrable unique index (a PRIMARY KEY/UNIQUE constraint
+    -- or a bare unique index). Without this guard the generic "there is no
+    -- unique constraint matching given keys" comes from ALTER TABLE instead.
+    -- The columns are matched as a set, like PostgreSQL: it accepts a permuted
+    -- referenced-column order and reorders the keys internally, so the order
+    -- need not be checked. indimmediate excludes a DEFERRABLE unique
+    -- constraint, which PostgreSQL refuses to use for a foreign key ("cannot
+    -- use a deferrable unique constraint for referenced table").
     IF NOT EXISTS (SELECT 1
                    FROM pg_catalog.pg_index AS ix
                    WHERE ix.indrelid = l_referenced_relation
                      AND ix.indisunique
                      AND ix.indisvalid
+                     AND ix.indimmediate
                      AND ix.indpred IS NULL
                      AND ix.indexprs IS NULL
                      AND ix.indnkeyatts = pg_catalog.cardinality(i_referenced_column_names)
@@ -178,7 +184,7 @@ BEGIN
                             AND a.attname = ANY (i_referenced_column_names::text[]))
                        = pg_catalog.cardinality(i_referenced_column_names)) THEN
         RAISE EXCEPTION
-            'ddl_utils.ensure_foreign_key: the referenced columns of %.% are not covered by a unique index or constraint',
+            'ddl_utils.ensure_foreign_key: the referenced columns of %.% are not covered by a non-deferrable unique index or constraint',
             i_referenced_schema_name, i_referenced_table_name
             USING ERRCODE = '42830';
     END IF;

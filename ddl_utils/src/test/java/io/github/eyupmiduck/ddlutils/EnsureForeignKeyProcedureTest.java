@@ -802,6 +802,50 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     }
 
     /**
+     * PostgreSQL accepts a referenced-column order that differs from the unique
+     * index's order (it reorders the keys internally), so the guard matches the
+     * columns as a set and must not reject a permuted request when adding.
+     */
+    @Test
+    void acceptsPermutedReferencedColumnOrderWhenAdding() {
+        String referenced = "ensure_foreign_key_permuted_ref";
+        String source = "ensure_foreign_key_permuted_src";
+        createTestTable(referenced, "a int, b int, CONSTRAINT uq_ab UNIQUE (a, b)");
+        createTestTable(source, "x int, y int");
+        try {
+            Routines.ensureForeignKey(dsl.configuration(),
+                    PUBLIC_SCHEMA, source, "fk_permuted", new String[]{"x", "y"},
+                    PUBLIC_SCHEMA, referenced, new String[]{"b", "a"});
+
+            assertValidated(PUBLIC_SCHEMA, source, "fk_permuted");
+        } finally {
+            dropTestTable(source);
+            dropTestTable(referenced);
+        }
+    }
+
+    /**
+     * A DEFERRABLE unique constraint's backing index has indimmediate = false,
+     * and PostgreSQL refuses to use it for a foreign key. The guard rejects it
+     * with its own 42830 before any DDL instead of letting ALTER TABLE fail with
+     * "cannot use a deferrable unique constraint for referenced table".
+     */
+    @Test
+    void rejectsDeferrableUniqueReferencedConstraint() {
+        String referenced = "ensure_foreign_key_deferrable_ref";
+        createTestTable(referenced, "id int, CONSTRAINT uq_deferrable UNIQUE (id) DEFERRABLE");
+        try {
+            assertSqlState("42830", () -> Routines.ensureForeignKey(dsl.configuration(),
+                    PUBLIC_SCHEMA, TARGET, "fk_deferrable", new String[]{"parent_id"},
+                    PUBLIC_SCHEMA, referenced, new String[]{"id"}));
+
+            assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, "fk_deferrable"));
+        } finally {
+            dropTestTable(referenced);
+        }
+    }
+
+    /**
      * Returns the catalog row for the named foreign key on the target table,
      * scoped to that table and to {@code contype = 'f'}, so a same-named
      * constraint elsewhere cannot be read instead. A missing row fails with a
