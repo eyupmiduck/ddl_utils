@@ -15,9 +15,10 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.add_columns(
 AS
 $$
 DECLARE
-    l_fragment text    := '';
-    l_count    integer := pg_catalog.cardinality(i_column_names);
-    l_regtype  regtype;
+    l_fragment   text    := '';
+    l_count      integer := pg_catalog.cardinality(i_column_names);
+    l_regtype    regtype;
+    l_duplicates text;
 BEGIN
     IF pg_catalog.cardinality(i_column_types) <> l_count
         OR pg_catalog.cardinality(i_default_values) <> l_count
@@ -52,6 +53,28 @@ BEGIN
             i_values => i_default_values,
             i_context => 'ddl_utils_lib.add_columns',
             i_label => 'default value');
+
+    -- PostgreSQL requires each ALTER TABLE action to name a distinct column; a
+    -- repeated name would emit ADD COLUMN twice and fail with a raw
+    -- duplicate_column (42701). Reject it with this function's own error, like
+    -- ddl_utils_lib.drop_columns and ddl_utils_lib.add_foreign_key do. Compare
+    -- as text (not name): case differences stay distinct because %I preserves
+    -- case, and the per-element length check below rejects over-long names
+    -- rather than letting a name cast collapse two of them.
+    IF l_count <> (SELECT pg_catalog.count(DISTINCT name)
+                   FROM pg_catalog.unnest(i_column_names) AS t(name)) THEN
+        SELECT pg_catalog.string_agg(d.name, ', ' ORDER BY d.name)
+        INTO l_duplicates
+        FROM (SELECT pg_catalog.min(t.name) AS name
+              FROM pg_catalog.unnest(i_column_names) AS t(name)
+              GROUP BY t.name
+              HAVING pg_catalog.count(*) > 1) AS d;
+
+        RAISE EXCEPTION
+            'ddl_utils_lib.add_columns: duplicate column names are not allowed: %',
+            l_duplicates
+            USING ERRCODE = '22023';
+    END IF;
 
     FOR l_index IN 1..l_count
         LOOP
@@ -127,4 +150,5 @@ END;
 $$;
 
 COMMENT ON FUNCTION ddl_utils_lib.add_columns IS
-    'Adds several columns, taking the lock settings explicitly.';
+    'Adds several columns, taking the lock settings explicitly. Duplicate column '
+        'names are rejected with 22023.';

@@ -277,9 +277,10 @@ supports NOT VALID foreign keys on partitioned tables; on PostgreSQL 18+ the
 add and validate steps work on a partitioned source as on an ordinary table.
 
 Even a `NOT VALID` foreign key requires the referenced columns to be covered by
-a unique index or constraint (a bare unique index is accepted). The procedure
-checks that before any DDL and raises `42830` with its own message instead of
-the generic `ALTER TABLE` error.
+a non-deferrable unique index or constraint (a bare unique index is accepted;
+the columns are matched as a set, because PostgreSQL accepts a permuted
+referenced-column order). The procedure checks that before any DDL and raises
+`42830` with its own message instead of the generic `ALTER TABLE` error.
 
 Unlike a `CHECK`, a foreign key can be compared exactly, so a same-named key
 that references different columns or a different table is not silently accepted:

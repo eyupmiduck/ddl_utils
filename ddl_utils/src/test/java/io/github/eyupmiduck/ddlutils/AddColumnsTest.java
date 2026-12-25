@@ -92,6 +92,29 @@ class AddColumnsTest extends SingleTableTest {
     }
 
     /**
+     * Rejects a repeated column name with the helper's own invalid-parameter
+     * error (not PostgreSQL's raw duplicate_column 42701) and leaves the table
+     * unchanged.
+     */
+    @Test
+    void rejectsDuplicateColumnNames() {
+        DataAccessException failure = assertThrows(DataAccessException.class,
+                () -> addColumns(
+                        new String[]{"first", "first"},
+                        new String[]{"int", "int"},
+                        new String[]{null, null},
+                        new Boolean[]{true, true},
+                        DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+
+        assertEquals("22023", failure.sqlState());
+        assertTrue(failure.getMessage().contains("first"),
+                () -> "the error should name the duplicate: " + failure.getMessage());
+        assertTrue(failure.getMessage().contains("duplicate"),
+                () -> "the error should say it is a duplicate: " + failure.getMessage());
+        assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "first"));
+    }
+
+    /**
      * Rejects a blank default expression with an invalid-parameter error and
      * without altering the table.
      */

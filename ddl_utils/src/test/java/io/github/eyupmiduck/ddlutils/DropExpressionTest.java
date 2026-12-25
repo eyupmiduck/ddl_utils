@@ -50,11 +50,7 @@ class DropExpressionTest extends SingleTableTest {
      */
     @Test
     void rejectsVirtualGeneratedColumnOnPg18() {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD COLUMN virtual_b int GENERATED ALWAYS AS (a * 2)");
 

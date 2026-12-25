@@ -610,10 +610,11 @@ i_prefix ddl_utils.sql_prefix DEFAULT ''
 RETURNS text
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Joins the identifiers into a comma-separated
+`STABLE`, `SECURITY INVOKER`. Joins the identifiers into a comma-separated
 list, each quoted with `%I` and optionally prefixed with a literal SQL clause (for example `'DROP COLUMN '`). The
 `sql_prefix` domain requires a non-NULL
-prefix while allowing the empty string. Used to
+prefix while allowing the empty string. It calls `format()`, which is `STABLE`,
+and it raises, so it is not `IMMUTABLE`. Used to
 build the identifier lists in
 `add_foreign_key` and `drop_columns`.
 
@@ -641,9 +642,10 @@ i_context ddl_utils.non_null_text
 RETURNS void
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Raises `22023` when the value is not one of the
+`STABLE`, `SECURITY INVOKER`. Raises `22023` when the value is not one of the
 lower-case keyword allow-list (the comparison is case-insensitive). The message
-echoes the allow-list. Used by `add_identity`, `set_column_compression` and
+echoes the allow-list. It raises, so it is not `IMMUTABLE`. Used by
+`add_identity`, `set_column_compression` and
 `set_column_storage`.
 
 ### `ddl_utils_lib.assert_equal_cardinality(i_a, i_b, i_context)`
@@ -655,9 +657,10 @@ i_context ddl_utils.non_null_text
 RETURNS void
 ```
 
-`IMMUTABLE`, `SECURITY INVOKER`. Raises `22023` when the two arrays have
+`STABLE`, `SECURITY INVOKER`. Raises `22023` when the two arrays have
 different lengths; a NULL array also raises `22023` (its cardinality is
-undefined), including when both arrays are NULL. Used by `add_foreign_key` and
+undefined), including when both arrays are NULL. It raises, so it is not
+`IMMUTABLE`. Used by `add_foreign_key` and
 the `ensure_foreign_key` procedure.
 
 ### `ddl_utils_lib.resolve_table_relation(i_schema_name, i_table_name, i_context, i_relation_label)`
@@ -840,7 +843,8 @@ RETURNS void
 
 `SECURITY INVOKER`. Builds one `ADD COLUMN` clause per element and applies them
 in a single `ALTER TABLE` (all-or-nothing) via `alter_table`. Validates array
-lengths, blank names/types, that each type resolves to a single SQL type (`to_regtype`), and that no default has a
+lengths, blank names/types, duplicate column names (22023), that each type
+resolves to a single SQL type (`to_regtype`), and that no default has a
 top-level comma.
 
 ###

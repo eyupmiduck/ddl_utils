@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION ddl_utils_lib.quote_identifiers(
 )
     RETURNS text
     LANGUAGE plpgsql
-    IMMUTABLE
+    STABLE
     SECURITY INVOKER
 AS
 $$
@@ -12,6 +12,12 @@ DECLARE
     l_result   text;
     l_offender text;
 BEGIN
+    -- STABLE, not IMMUTABLE: the body calls pg_catalog.format(), which is
+    -- declared STABLE (its %s output can depend on session settings such as
+    -- DateStyle), and it raises 22023 for a blank or over-long identifier, so an
+    -- IMMUTABLE label would both misstate the dependency and allow a constant
+    -- call to be folded (and raised) at plan time.
+    --
     -- i_prefix is a literal SQL clause prefix (for example 'DROP COLUMN '), not a
     -- value; each identifier is still quoted with %I. The sql_prefix domain
     -- rejects NULL (format() is strict and would otherwise turn the whole result

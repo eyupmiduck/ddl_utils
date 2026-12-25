@@ -39,5 +39,7 @@ class SetNotNullSettingsTest extends SingleTableTest {
     void setNotNullUsesTableLockSettings() throws Exception {
         assertUsesTableLockSettings(
                 () -> Routines.setNotNull(dsl.configuration(), PUBLIC_SCHEMA, target(), "note"));
+
+        assertNullable(PUBLIC_SCHEMA, target(), "note");
     }
 }
