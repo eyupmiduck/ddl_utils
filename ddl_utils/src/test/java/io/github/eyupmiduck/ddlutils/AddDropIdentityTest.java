@@ -188,11 +188,23 @@ class AddDropIdentityTest extends SingleTableTest {
     }
 
     /**
-     * DROP IDENTITY IF EXISTS tolerates a column that has no identity.
+     * DROP IDENTITY IF EXISTS tolerates a column that has no identity and is a
+     * true no-op: the column keeps its NOT NULL constraint and its data.
      */
     @Test
     void dropIdentityIfExistsIsNoop() {
+        dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (7, 'a')");
+
         dropIdentity("id", true);
+
+        assertEquals("", columnIdentity(PUBLIC_SCHEMA, target(), "id"),
+                "a column without an identity must still have none");
+        assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "id"));
+        assertNotNullable(PUBLIC_SCHEMA, target(), "id");
+        assertEquals(7, dsl.fetchOne(
+                        "SELECT id FROM " + PUBLIC_SCHEMA + "." + target())
+                .get(0, Integer.class),
+                "the IF EXISTS no-op must not touch the row");
     }
 
     /**
