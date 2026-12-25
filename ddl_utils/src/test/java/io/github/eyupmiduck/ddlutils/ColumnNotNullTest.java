@@ -42,11 +42,7 @@ class ColumnNotNullTest extends PostgresTestBase {
      */
     @Test
     void reportsInvalidNotNullConstraintAsNotYetNotNullOnPg18() {
-        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (serverVersion == null || serverVersion < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN note2 text");
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + TABLE
                 + " (id, note, note2) VALUES (1, 'a', 'x')");

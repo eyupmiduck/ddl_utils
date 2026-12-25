@@ -69,11 +69,7 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
      */
     @Test
     void rejectsNotEnforcedCheckOnPg18() throws Exception {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD CONSTRAINT not_enforced CHECK (value > 0) NOT ENFORCED");
         setTableLockSettings(PUBLIC_SCHEMA, target(), DISTINCT_DDL_LOCK_TIMEOUT,

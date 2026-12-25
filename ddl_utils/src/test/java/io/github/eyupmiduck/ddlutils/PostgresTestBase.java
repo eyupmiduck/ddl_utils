@@ -394,6 +394,47 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
     }
 
     /**
+     * Skips the calling test unless the server is at least the given
+     * {@code server_version_num} (for example {@code 180000} for PostgreSQL 18).
+     * Using an assumption rather than an early {@code return} makes the gate
+     * visible in the test report, so a PostgreSQL 18+-only behaviour is not
+     * reported as passing on a PostgreSQL 17 run.
+     *
+     * @param minimumVersionNum the minimum {@code server_version_num}, inclusive
+     */
+    protected void assumeServerVersionAtLeast(int minimumVersionNum) {
+        Integer version = serverVersionNum();
+        Assumptions.assumeTrue(version != null && version >= minimumVersionNum,
+                () -> "requires server_version_num >= " + minimumVersionNum
+                        + " but the server is " + version);
+    }
+
+    /**
+     * Skips the calling test unless the server is below the given
+     * {@code server_version_num} (for example {@code 200000} to run only on
+     * PostgreSQL 19 and earlier).
+     *
+     * @param upperBoundExclusive the exclusive {@code server_version_num} bound
+     */
+    protected void assumeServerVersionBelow(int upperBoundExclusive) {
+        Integer version = serverVersionNum();
+        Assumptions.assumeTrue(version != null && version < upperBoundExclusive,
+                () -> "requires server_version_num < " + upperBoundExclusive
+                        + " but the server is " + version);
+    }
+
+    /**
+     * Returns the server's {@code server_version_num}, or {@code null} when the
+     * setting is unavailable (which the assume helpers treat as a skip).
+     *
+     * @return the server version number, or {@code null}
+     */
+    private Integer serverVersionNum() {
+        return dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+                .get(0, Integer.class);
+    }
+
+    /**
      * Asserts that a gated {@code ensure_*} step gave up with 55P03 within the
      * distinct retry budget, naming the table in the message and taking at
      * least the configured budget.

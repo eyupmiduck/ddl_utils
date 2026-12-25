@@ -342,11 +342,7 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
      */
     @Test
     void validatesInvalidNotNullConstraintOnPg18() {
-        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (serverVersion == null || serverVersion < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)");
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD CONSTRAINT target_note_nn NOT NULL note NOT VALID");
@@ -372,11 +368,7 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
      */
     @Test
     void validatesInitiallyInvalidNotNullConstraintOnPg18() {
-        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (serverVersion == null || serverVersion < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, 'x')");
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD CONSTRAINT target_note_nn2 NOT NULL note NOT VALID");

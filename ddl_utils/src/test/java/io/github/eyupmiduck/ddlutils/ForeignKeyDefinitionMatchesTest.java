@@ -52,11 +52,7 @@ class ForeignKeyDefinitionMatchesTest extends PostgresTestBase {
      */
     @Test
     void rejectsNotEnforcedForeignKeyOnPg18() {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET
                 + " ADD CONSTRAINT fk_not_enforced FOREIGN KEY (parent_id) REFERENCES "
                 + PUBLIC_SCHEMA + "." + REFERENCED + " (id) NOT ENFORCED");
@@ -72,11 +68,7 @@ class ForeignKeyDefinitionMatchesTest extends PostgresTestBase {
      */
     @Test
     void rejectsTemporalForeignKeyOnPg18() throws Exception {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         executeAsSuperuser("CREATE EXTENSION IF NOT EXISTS btree_gist");
         String temporalRef = "fk_matches_temporal_ref";
         String temporalSource = "fk_matches_temporal_source";

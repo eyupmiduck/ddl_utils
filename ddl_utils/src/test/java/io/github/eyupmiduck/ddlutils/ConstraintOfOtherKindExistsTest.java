@@ -44,11 +44,7 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
      */
     @Test
     void reportsCataloguedNotNullAsDifferentKindOnPg18() {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version < 180000) {
-            return;
-        }
+        assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN mandatory text NOT NULL");
         String name = dsl.fetchOne("""
                 SELECT c.conname

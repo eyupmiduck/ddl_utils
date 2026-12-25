@@ -122,11 +122,7 @@ class AddColumnTest extends SingleTableTest {
      */
     @Test
     void addingConstrainedOrVolatileDefaultDomainRewritesTheTable() {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
-                .get(0, Integer.class);
-        if (version == null || version >= 200000) {
-            return;
-        }
+        assumeServerVersionBelow(200000);
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id) "
                 + "SELECT g FROM generate_series(1, 1000) AS g");
         try {
