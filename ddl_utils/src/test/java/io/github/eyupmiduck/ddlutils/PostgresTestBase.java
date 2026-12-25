@@ -403,8 +403,8 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @param minimumVersionNum the minimum {@code server_version_num}, inclusive
      */
     protected void assumeServerVersionAtLeast(int minimumVersionNum) {
-        Integer version = serverVersionNum();
-        Assumptions.assumeTrue(version != null && version >= minimumVersionNum,
+        int version = serverVersionNum();
+        Assumptions.assumeTrue(version >= minimumVersionNum,
                 () -> "requires server_version_num >= " + minimumVersionNum
                         + " but the server is " + version);
     }
@@ -417,19 +417,19 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
      * @param upperBoundExclusive the exclusive {@code server_version_num} bound
      */
     protected void assumeServerVersionBelow(int upperBoundExclusive) {
-        Integer version = serverVersionNum();
-        Assumptions.assumeTrue(version != null && version < upperBoundExclusive,
+        int version = serverVersionNum();
+        Assumptions.assumeTrue(version < upperBoundExclusive,
                 () -> "requires server_version_num < " + upperBoundExclusive
                         + " but the server is " + version);
     }
 
     /**
-     * Returns the server's {@code server_version_num}, or {@code null} when the
-     * setting is unavailable (which the assume helpers treat as a skip).
+     * Returns the server's {@code server_version_num}. The setting is always
+     * present (it is a built-in GUC), so this cannot be NULL.
      *
-     * @return the server version number, or {@code null}
+     * @return the server version number
      */
-    private Integer serverVersionNum() {
+    private int serverVersionNum() {
         return dsl.fetchOne("SELECT current_setting('server_version_num')::int")
                 .get(0, Integer.class);
     }
