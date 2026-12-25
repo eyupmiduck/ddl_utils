@@ -31,6 +31,16 @@ class RoutineVolatilityTest extends PostgresTestBase {
     }
 
     /**
+     * {@code quote_identifiers} calls the STABLE {@code format()} and raises
+     * 22023 for a blank or over-long identifier, so it must be STABLE, not
+     * IMMUTABLE.
+     */
+    @Test
+    void quoteIdentifiersIsStable() {
+        assertStable("quote_identifiers");
+    }
+
+    /**
      * Asserts that a {@code ddl_utils_lib} function is declared STABLE, reading
      * the catalog so a future edit cannot silently restore IMMUTABLE.
      *
