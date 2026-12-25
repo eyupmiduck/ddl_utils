@@ -80,12 +80,8 @@ BEGIN
 
     l_index := pg_catalog.to_regclass(
             pg_catalog.format('%I.%I', i_schema_name, i_index_name));
-    IF l_index IS NULL THEN
-        RAISE EXCEPTION
-            'ddl_utils_lib.add_primary_key_using_index_if_absent: index %.% does not exist',
-            i_schema_name, i_index_name
-            USING ERRCODE = '42704';
-    END IF;
+    -- No existence check is needed here: validate_unique_index_for_attach raises
+    -- 42704 when the index does not resolve.
 
     -- A unique index can back only one constraint. Name the existing owner
     -- instead of letting ADD CONSTRAINT fail with a generic duplicate error.
