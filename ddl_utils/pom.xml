@@ -147,10 +147,11 @@
                                 <generator>
                                     <database>
                                         <includes>.*</includes>
-                                        <!-- jOOQ 3.21.8 cannot model domains over
-                                             arrays: it generates a Domain<String[]>
-                                             backed by SQLDataType.OTHER, which does
-                                             not compile. Exclude the three array
+                                        <!-- The pinned jOOQ (3.21.10) cannot model
+                                             domains over arrays: it generates a
+                                             Domain<String[]> backed by
+                                             SQLDataType.OTHER, which does not
+                                             compile. Exclude the three array
                                              domains; routines that take them fall
                                              back to Object parameters. Also exclude
                                              the ddl_utils.lock_settings composite
@@ -162,7 +163,8 @@
                                              anchored: jOOQ uses find(), so an
                                              unanchored substring would also hide
                                              any future object whose name merely
-                                             contains the same words. -->
+                                             contains the same words. Re-check this
+                                             comment whenever jooq.version moves. -->
                                         <excludes>
                                             ^(ddl_utils\.non_empty_non_null_text_array|ddl_utils\.non_empty_non_null_boolean_array|ddl_utils\.non_empty_text_array|ddl_utils\.lock_settings)$
                                         </excludes>
