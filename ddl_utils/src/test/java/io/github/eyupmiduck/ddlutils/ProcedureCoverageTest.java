@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,8 +40,7 @@ class ProcedureCoverageTest extends PostgresTestBase {
                     .filter(finding -> finding.function() != null
                             && finding.function().contains("broken_procedure_probe"))
                     .toList();
-            assertTrue(!procedureFindings.isEmpty(),
-                    () -> "no plpgsql_check finding for the deliberately broken procedure; findings: " + findings);
+            assertFalse(procedureFindings.isEmpty(), () -> "no plpgsql_check finding for the deliberately broken procedure; findings: " + findings);
             // plpgsql_check may return several findings for one routine and their
             // order is not stable, so assert that one names the missing column
             // rather than requiring it to be first.

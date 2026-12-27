@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -97,7 +98,7 @@ class UsingIndexConstraintTest extends SingleTableTest {
         // mere unique index would not satisfy it.
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target()
                 + " (id, code) VALUES (1, 'a'), (2, 'a') ON CONFLICT ON CONSTRAINT target_code DO NOTHING");
-        assertEquals(1, dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target())
+        assertEquals(1, Objects.requireNonNull(dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target()))
                 .get(0, Integer.class));
     }
 
@@ -380,7 +381,7 @@ class UsingIndexConstraintTest extends SingleTableTest {
      */
     @Test
     void rejectsUnvalidatedNotNullConstraint() {
-        Integer serverVersion = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+        Integer serverVersion = Objects.requireNonNull(dsl.fetchOne("SELECT current_setting('server_version_num')::int"))
                 .get(0, Integer.class);
         Assumptions.assumeTrue(serverVersion != null && serverVersion >= 180000,
                 "NOT VALID NOT NULL constraints need PostgreSQL 18+");

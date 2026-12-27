@@ -5,7 +5,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.Objects;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Direct tests for {@code ddl_utils_lib.constraint_of_other_kind_exists}: a
@@ -34,8 +37,8 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
      */
     @Test
     void reportsDifferentKindOnly() {
-        assertEquals(true, otherKind("c_note", "f"));
-        assertEquals(false, otherKind("c_note", "c"));
+        assertTrue(otherKind("c_note", "f"));
+        assertFalse(otherKind("c_note", "c"));
     }
 
     /**
@@ -46,14 +49,14 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
     void reportsCataloguedNotNullAsDifferentKindOnPg18() {
         assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE + " ADD COLUMN mandatory text NOT NULL");
-        String name = dsl.fetchOne("""
+        String name = Objects.requireNonNull(dsl.fetchOne("""
                 SELECT c.conname
                 FROM pg_constraint c
                 WHERE c.conrelid = ?::regclass AND c.contype = 'n'
-                """, PUBLIC_SCHEMA + "." + TABLE).get("conname", String.class);
-        assertEquals(true, otherKind(name, "c"));
-        assertEquals(true, otherKind(name, "f"));
-        assertEquals(false, otherKind(name, "n"));
+                """, PUBLIC_SCHEMA + "." + TABLE)).get("conname", String.class);
+        assertTrue(otherKind(name, "c"));
+        assertTrue(otherKind(name, "f"));
+        assertFalse(otherKind(name, "n"));
     }
 
     /**
@@ -61,7 +64,7 @@ class ConstraintOfOtherKindExistsTest extends PostgresTestBase {
      */
     @Test
     void reportsMissingConstraintAsAbsent() {
-        assertEquals(false, otherKind("missing", "c"));
+        assertFalse(otherKind("missing", "c"));
     }
 
     private boolean otherKind(String constraint, String contype) {

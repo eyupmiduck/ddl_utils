@@ -5,7 +5,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.Objects;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Direct tests for {@code ddl_utils_lib.column_not_null}: it reports whether a
@@ -31,8 +33,8 @@ class ColumnNotNullTest extends PostgresTestBase {
      */
     @Test
     void reportsNullability() {
-        assertEquals(true, notNull("note"));
-        assertEquals(false, notNull("id"));
+        assertTrue(notNull("note"));
+        assertFalse(notNull("id"));
     }
 
     /**
@@ -49,18 +51,17 @@ class ColumnNotNullTest extends PostgresTestBase {
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE
                 + " ADD CONSTRAINT column_not_null_target_note2_nn NOT NULL note2 NOT VALID");
 
-        assertEquals(true, dsl.fetchOne("""
+        assertEquals(true, Objects.requireNonNull(dsl.fetchOne("""
                         SELECT attnotnull
                         FROM pg_attribute
                         WHERE attrelid = '%s.%s'::regclass AND attname = 'note2'
-                        """.formatted(PUBLIC_SCHEMA, TABLE)).get("attnotnull", Boolean.class),
+                        """.formatted(PUBLIC_SCHEMA, TABLE))).get("attnotnull", Boolean.class),
                 "the fixture must really have attnotnull = true");
-        assertEquals(false, notNull("note2"),
-                "an unvalidated NOT NULL constraint is not already NOT NULL");
+        assertFalse(notNull("note2"), "an unvalidated NOT NULL constraint is not already NOT NULL");
 
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TABLE
                 + " VALIDATE CONSTRAINT column_not_null_target_note2_nn");
-        assertEquals(true, notNull("note2"));
+        assertTrue(notNull("note2"));
     }
 
     /**

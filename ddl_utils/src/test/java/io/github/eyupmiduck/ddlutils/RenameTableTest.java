@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 
 import static io.github.eyupmiduck.ddlutils.jooq.ddl_utils.tables.TableLockSettings.TABLE_LOCK_SETTINGS;
 import static org.junit.jupiter.api.Assertions.*;
@@ -210,7 +211,7 @@ class RenameTableTest extends PostgresTestBase {
             tx.execute("SET LOCAL lock_timeout = '7s'");
             io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(
                     tx.configuration(), PUBLIC_SCHEMA, TARGET, NEW_NAME);
-            assertEquals("7s", tx.fetchOne("SELECT current_setting('lock_timeout')").get(0, String.class));
+            assertEquals("7s", Objects.requireNonNull(tx.fetchOne("SELECT current_setting('lock_timeout')")).get(0, String.class));
         });
         assertFalse(tableExists(TARGET));
         assertTrue(tableExists(NEW_NAME));
@@ -251,7 +252,7 @@ class RenameTableTest extends PostgresTestBase {
         setTableLockSettings(PUBLIC_SCHEMA, TARGET, 10, 20, 30);
         String tooLong = "n".repeat(64);
         // 32 two-byte characters are 64 bytes: the limit is measured in bytes.
-        String multibyte = "\u00e9".repeat(32);
+        String multibyte = "é".repeat(32);
 
         assertSqlState("22023", () -> renameTable(TARGET, tooLong));
         assertSqlState("22023", () -> io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines.renameTable(

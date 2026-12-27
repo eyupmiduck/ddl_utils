@@ -4,6 +4,8 @@ import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -80,7 +82,7 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     @Test
     void rejectsMultibyteOverlongElement() {
         assertSqlState("22023", () -> quoteIdentifiers(
-                new String[]{"\u00e9".repeat(32)}));
+                new String[]{"é".repeat(32)}));
     }
 
     /**
@@ -102,9 +104,9 @@ class QuoteIdentifiersTest extends PostgresTestBase {
     void appliesDefaultEmptyPrefix() {
         // The generated jOOQ routine requires every parameter, so omitting the
         // prefix to exercise the SQL default needs a direct query.
-        assertEquals("a, b", dsl.fetchOne(
+        assertEquals("a, b", Objects.requireNonNull(dsl.fetchOne(
                         "SELECT ddl_utils_lib.quote_identifiers("
-                                + "ARRAY['a', 'b']::ddl_utils.non_empty_non_null_text_array)")
+                                + "ARRAY['a', 'b']::ddl_utils.non_empty_non_null_text_array)"))
                 .get(0, String.class));
     }
 

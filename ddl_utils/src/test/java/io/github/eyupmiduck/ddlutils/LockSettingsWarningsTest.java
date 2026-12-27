@@ -3,6 +3,8 @@ package io.github.eyupmiduck.ddlutils;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils.Routines;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -92,8 +94,8 @@ class LockSettingsWarningsTest extends PostgresTestBase {
     }
 
     private int deadlockTimeoutMs() {
-        return dsl.fetchOne(
-                        "SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'deadlock_timeout'")
+        return Objects.requireNonNull(dsl.fetchOne(
+                        "SELECT setting::int FROM pg_catalog.pg_settings WHERE name = 'deadlock_timeout'"))
                 .get(0, Integer.class);
     }
 

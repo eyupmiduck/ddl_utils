@@ -2,6 +2,8 @@ package io.github.eyupmiduck.ddlutils;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -47,12 +49,12 @@ class RoutineVolatilityTest extends PostgresTestBase {
      * @param routine the function name
      */
     private void assertStable(String routine) {
-        String actual = dsl.fetchOne("""
+        String actual = Objects.requireNonNull(dsl.fetchOne("""
                 SELECT p.provolatile::text
                 FROM pg_proc AS p
                 JOIN pg_namespace AS n ON n.oid = p.pronamespace
                 WHERE n.nspname = ? AND p.proname = ? AND p.prokind = 'f'
-                """, PostgresTestBase.DDL_UTILS_LIB_SCHEMA, routine).get(0, String.class);
+                """, PostgresTestBase.DDL_UTILS_LIB_SCHEMA, routine)).get(0, String.class);
         assertEquals("s", actual,
                 () -> PostgresTestBase.DDL_UTILS_LIB_SCHEMA + "." + routine + " must be declared STABLE");
     }

@@ -69,7 +69,7 @@ class AssertAllowedKeywordTest extends PostgresTestBase {
     @Test
     void rejectsNullOrEmptyAllowList() {
         assertSqlState("22023", () -> assertAllowedKeyword("always", (String[]) null));
-        assertSqlState("22023", () -> assertAllowedKeyword("always", new String[0]));
+        assertSqlState("22023", () -> assertAllowedKeyword("always"));
         assertSqlState("22023", () -> assertAllowedKeyword("always", new String[]{null}));
     }
 

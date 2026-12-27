@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -81,14 +82,14 @@ class DefaultPrivilegesRollbackTest extends PostgresTestBase {
     }
 
     private boolean hasRoutineExecute(String function) {
-        return dsl.fetchOne("SELECT pg_catalog.has_function_privilege(current_user, ?, 'EXECUTE') AS allowed",
-                        PUBLIC_SCHEMA + "." + function + "()")
+        return Objects.requireNonNull(dsl.fetchOne("SELECT pg_catalog.has_function_privilege(current_user, ?, 'EXECUTE') AS allowed",
+                        PUBLIC_SCHEMA + "." + function + "()"))
                 .get("allowed", Boolean.class);
     }
 
     private boolean hasTypeUsage(String type) {
-        return dsl.fetchOne("SELECT pg_catalog.has_type_privilege(current_user, ?, 'USAGE') AS allowed",
-                        PUBLIC_SCHEMA + "." + type)
+        return Objects.requireNonNull(dsl.fetchOne("SELECT pg_catalog.has_type_privilege(current_user, ?, 'USAGE') AS allowed",
+                        PUBLIC_SCHEMA + "." + type))
                 .get("allowed", Boolean.class);
     }
 }

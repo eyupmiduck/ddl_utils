@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -39,7 +40,7 @@ class ExecuteWithLockRetryTest extends PostgresTestBase {
     }
 
     private static String currentApplicationName(DSLContext context) {
-        return context.fetchOne("SELECT current_setting('application_name')")
+        return Objects.requireNonNull(context.fetchOne("SELECT current_setting('application_name')"))
                 .get(0, String.class);
     }
 

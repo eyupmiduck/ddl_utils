@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -58,13 +59,13 @@ class SecurityDefinerRollbackTest extends PostgresTestBase {
                 + "() RETURNS integer LANGUAGE sql AS 'SELECT 1'");
         executeAsOwner("CREATE TYPE " + PUBLIC_SCHEMA + "." + PROBE_TYPE + " AS ENUM ('a')");
         try {
-            Boolean routineExecutable = dsl.fetchOne(
+            Boolean routineExecutable = Objects.requireNonNull(dsl.fetchOne(
                             "SELECT pg_catalog.has_function_privilege(current_user, ?, 'EXECUTE') AS allowed",
-                            PUBLIC_SCHEMA + "." + PROBE_ROUTINE + "()")
+                            PUBLIC_SCHEMA + "." + PROBE_ROUTINE + "()"))
                     .get("allowed", Boolean.class);
-            Boolean typeUsable = dsl.fetchOne(
+            Boolean typeUsable = Objects.requireNonNull(dsl.fetchOne(
                             "SELECT pg_catalog.has_type_privilege(current_user, ?, 'USAGE') AS allowed",
-                            PUBLIC_SCHEMA + "." + PROBE_TYPE)
+                            PUBLIC_SCHEMA + "." + PROBE_TYPE))
                     .get("allowed", Boolean.class);
             assertEquals(Boolean.FALSE, routineExecutable,
                     "the parity rollback must not restore PUBLIC EXECUTE on new routines");
@@ -77,13 +78,13 @@ class SecurityDefinerRollbackTest extends PostgresTestBase {
     }
 
     private void assertSecurityDefinerRoutinesExist() {
-        Integer definers = dsl.fetchOne("""
+        Integer definers = Objects.requireNonNull(dsl.fetchOne("""
                 SELECT count(*)::int
                 FROM pg_catalog.pg_proc AS p
                 JOIN pg_catalog.pg_namespace AS n ON n.oid = p.pronamespace
                 WHERE n.nspname IN (?, ?)
                   AND p.prosecdef
-                """, DDL_UTILS_SCHEMA, DDL_UTILS_LIB_SCHEMA).get(0, Integer.class);
+                """, DDL_UTILS_SCHEMA, DDL_UTILS_LIB_SCHEMA)).get(0, Integer.class);
         assertEquals(7, definers,
                 "expected the seven documented SECURITY DEFINER routines");
     }

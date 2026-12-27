@@ -3,6 +3,8 @@ package io.github.eyupmiduck.ddlutils;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -110,7 +112,7 @@ class AddColumnTest extends SingleTableTest {
         assertSqlState("23502", () -> addColumn("required", "int", false, null, DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
 
         assertFalse(hasColumn(PUBLIC_SCHEMA, target(), "required"));
-        assertEquals(1, dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target())
+        assertEquals(1, Objects.requireNonNull(dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target()))
                 .get(0, Integer.class));
     }
 
@@ -150,8 +152,8 @@ class AddColumnTest extends SingleTableTest {
     }
 
     private long relationFilenode() {
-        return dsl.fetchOne("SELECT pg_catalog.pg_relation_filenode(?::regclass)",
-                PUBLIC_SCHEMA + "." + target()).get(0, Long.class);
+        return Objects.requireNonNull(dsl.fetchOne("SELECT pg_catalog.pg_relation_filenode(?::regclass)",
+                PUBLIC_SCHEMA + "." + target())).get(0, Long.class);
     }
 
     /**

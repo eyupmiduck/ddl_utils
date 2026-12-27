@@ -137,7 +137,7 @@ class RoutineDocsDriftTest extends PostgresTestBase {
             }
             routines.put(matcher.group(1), documentedArguments(matcher.group(2)));
         }
-        assertTrue(routines.size() > 0, () -> "no routine headings found in " + resource);
+        assertTrue(!routines.isEmpty(), () -> "no routine headings found in " + resource);
         return routines;
     }
 
