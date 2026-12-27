@@ -478,8 +478,7 @@ abstract class PostgresTestBase extends io.github.eyupmiduck.changelogvalidator.
                         WHERE pid = ? AND locktype = 'relation' AND relation = ?
                     )
                     """, pid, oid).get(0, Boolean.class);
-            assertFalse(Boolean.TRUE.equals(locked),
-                    () -> "the failed attempt left a relation lock on " + table + " for pid " + pid);
+            assertNotEquals(Boolean.TRUE, locked, () -> "the failed attempt left a relation lock on " + table + " for pid " + pid);
         }
     }
 

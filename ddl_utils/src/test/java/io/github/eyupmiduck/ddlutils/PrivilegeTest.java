@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -51,18 +52,18 @@ class PrivilegeTest extends PrivilegeContract {
      */
     @Test
     void triggerFunctionIsNotExecutableByCaller() {
-        Integer triggerFunctions = dsl.fetchOne("""
+        Integer triggerFunctions = Objects.requireNonNull(dsl.fetchOne("""
                 SELECT count(*)::int
                 FROM pg_proc AS p
                 JOIN pg_namespace AS n ON n.oid = p.pronamespace
                 WHERE n.nspname = ?
                   AND p.proname = 'set_updated_at'
                   AND p.prorettype = 'trigger'::pg_catalog.regtype
-                """, PostgresTestBase.DDL_UTILS_SCHEMA).get(0, Integer.class);
+                """, PostgresTestBase.DDL_UTILS_SCHEMA)).get(0, Integer.class);
         assertEquals(1, triggerFunctions,
                 "the shared set_updated_at trigger function must exist exactly once");
 
-        Integer triggerExecutable = dsl.fetchOne("""
+        Integer triggerExecutable = Objects.requireNonNull(dsl.fetchOne("""
                         SELECT count(*)::int
                         FROM pg_proc AS p
                         JOIN pg_namespace AS n ON n.oid = p.pronamespace
@@ -70,7 +71,7 @@ class PrivilegeTest extends PrivilegeContract {
                           AND p.proname = 'set_updated_at'
                           AND p.prorettype = 'trigger'::pg_catalog.regtype
                           AND pg_catalog.has_function_privilege(?, p.oid, 'EXECUTE')
-                        """, PostgresTestBase.DDL_UTILS_SCHEMA, PostgresTestBase.DDL_UTILS_CALLER)
+                        """, PostgresTestBase.DDL_UTILS_SCHEMA, PostgresTestBase.DDL_UTILS_CALLER))
                 .get(0, Integer.class);
         assertEquals(0, triggerExecutable,
                 "the trigger function must not be executable by " + PostgresTestBase.DDL_UTILS_CALLER);

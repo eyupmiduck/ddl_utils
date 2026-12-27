@@ -29,7 +29,7 @@ class AssertIdentifierLengthTest extends PostgresTestBase {
     @Test
     void acceptsSixtyThreeBytesOfMultibyteCharacters() {
         // 31 two-byte characters plus one ASCII byte.
-        assertDoesNotThrow(() -> assertIdentifierLength("\u00E9".repeat(31) + "a", "ctx", "i_name"));
+        assertDoesNotThrow(() -> assertIdentifierLength("é".repeat(31) + "a", "ctx", "i_name"));
     }
 
     /**
@@ -66,7 +66,7 @@ class AssertIdentifierLengthTest extends PostgresTestBase {
     @Test
     void rejectsMultibyteValueOverTheByteLimit() {
         assertSqlState("22023",
-                () -> assertIdentifierLength("\u00E9".repeat(32), "ctx", "i_name"));
+                () -> assertIdentifierLength("é".repeat(32), "ctx", "i_name"));
     }
 
     private void assertIdentifierLength(String value, String context, String argument) {

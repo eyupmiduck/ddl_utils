@@ -200,7 +200,7 @@ class DropRenameColumnTest extends SingleTableTest {
     @Test
     void renameColumnRejectsMultibyteOverLongName() {
         assertSqlState("22023", () -> renameColumn(
-                "old_name", "\u00e9".repeat(32), DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
+                "old_name", "é".repeat(32), DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION));
 
         assertTrue(hasColumn(PUBLIC_SCHEMA, target(), "old_name"));
     }

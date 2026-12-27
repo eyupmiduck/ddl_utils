@@ -3,6 +3,8 @@ package io.github.eyupmiduck.ddlutils;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,7 +53,7 @@ class SetNotNullTest extends SingleTableTest {
         assertSqlState("23502", () -> setNotNull("note"));
 
         assertNullable(PUBLIC_SCHEMA, target(), "note");
-        assertEquals(1, dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target())
+        assertEquals(1, Objects.requireNonNull(dsl.fetchOne("SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target()))
                 .get(0, Integer.class));
     }
 

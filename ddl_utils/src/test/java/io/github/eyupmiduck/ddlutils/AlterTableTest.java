@@ -7,6 +7,7 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -26,7 +27,7 @@ class AlterTableTest extends SingleTableTest {
     }
 
     private static void assertCallerLockTimeout(DSLContext tx, String expected) {
-        String actual = tx.fetchOne("SELECT current_setting('lock_timeout') AS value")
+        String actual = Objects.requireNonNull(tx.fetchOne("SELECT current_setting('lock_timeout') AS value"))
                 .get("value", String.class);
         assertEquals(expected, actual);
     }
@@ -224,14 +225,14 @@ class AlterTableTest extends SingleTableTest {
         dsl.transaction(configuration -> {
             DSLContext tx = DSL.using(configuration);
             tx.execute("SET LOCAL lock_timeout = '7s'");
-            String before = tx.fetchOne("SELECT current_setting('lock_timeout') AS value")
+            String before = Objects.requireNonNull(tx.fetchOne("SELECT current_setting('lock_timeout') AS value"))
                     .get("value", String.class);
             assertNotEquals("0", before, "the test must start from a non-default lock_timeout");
 
             Routines.alterTable(tx.configuration(),
                     PUBLIC_SCHEMA, target(), "ADD COLUMN tuned int", DDL_LOCK_TIMEOUT, SLEEP_TIME, STATEMENT_DURATION);
 
-            String after = tx.fetchOne("SELECT current_setting('lock_timeout') AS value")
+            String after = Objects.requireNonNull(tx.fetchOne("SELECT current_setting('lock_timeout') AS value"))
                     .get("value", String.class);
             assertEquals(before, after);
         });

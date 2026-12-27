@@ -3,7 +3,8 @@ package io.github.eyupmiduck.ddlutils;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Direct tests for {@code ddl_utils_lib.column_exists}: it reports a live
@@ -19,8 +20,8 @@ class ColumnExistsTest extends PostgresTestBase {
         String table = "column_exists_target";
         createTestTable(table, "id int, note text");
         try {
-            assertEquals(true, columnExists(table, "note"));
-            assertEquals(false, columnExists(table, "missing"));
+            assertTrue(columnExists(table, "note"));
+            assertFalse(columnExists(table, "missing"));
         } finally {
             dropTestTable(table);
         }
@@ -36,7 +37,7 @@ class ColumnExistsTest extends PostgresTestBase {
         createTestTable(table, "id int, note text");
         try {
             dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + table + " DROP COLUMN note");
-            assertEquals(false, columnExists(table, "note"));
+            assertFalse(columnExists(table, "note"));
         } finally {
             dropTestTable(table);
         }

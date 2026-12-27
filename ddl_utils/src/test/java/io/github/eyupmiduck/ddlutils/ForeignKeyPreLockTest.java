@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -81,7 +82,7 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
                 });
 
                 awaitWaitingOnRelation(workerPid, LEFT);
-                Boolean holdsHigher = dsl.fetchOne("""
+                Boolean holdsHigher = Objects.requireNonNull(dsl.fetchOne("""
                         SELECT EXISTS (
                             SELECT 1
                             FROM pg_locks l
@@ -93,9 +94,8 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
                               AND c.relname = ?
                               AND l.granted
                         )
-                        """, workerPid, PUBLIC_SCHEMA, RIGHT).get(0, Boolean.class);
-                assertFalse(Boolean.TRUE.equals(holdsHigher),
-                        "the higher-OID source table must not be locked while waiting on the lower-OID table");
+                        """, workerPid, PUBLIC_SCHEMA, RIGHT)).get(0, Boolean.class);
+                assertNotEquals(Boolean.TRUE, holdsHigher, "the higher-OID source table must not be locked while waiting on the lower-OID table");
 
                 Throwable failure = future.get(5, TimeUnit.SECONDS);
                 assertNotNull(failure, "the blocked pre-lock must exhaust its budget");
@@ -126,7 +126,7 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
     private void awaitWaitingOnRelation(int pid, String table) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
-            Boolean waiting = dsl.fetchOne("""
+            Boolean waiting = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1
                         FROM pg_locks l
@@ -138,7 +138,7 @@ class ForeignKeyPreLockTest extends PostgresTestBase {
                           AND c.relname = ?
                           AND NOT l.granted
                     )
-                    """, pid, PUBLIC_SCHEMA, table).get(0, Boolean.class);
+                    """, pid, PUBLIC_SCHEMA, table)).get(0, Boolean.class);
             if (Boolean.TRUE.equals(waiting)) {
                 return;
             }

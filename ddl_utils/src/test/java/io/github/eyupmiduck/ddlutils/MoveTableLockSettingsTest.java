@@ -208,11 +208,11 @@ class MoveTableLockSettingsTest extends PostgresTestBase {
      * the result.
      */
     private boolean createdAtIs(String tableName, String timestamp) {
-        return dsl.select(TABLE_LOCK_SETTINGS.CREATED_AT.eq(
+        return Boolean.TRUE.equals(dsl.select(TABLE_LOCK_SETTINGS.CREATED_AT.eq(
                         DSL.field("{0}::timestamptz", OffsetDateTime.class, DSL.val(timestamp))))
                 .from(TABLE_LOCK_SETTINGS)
                 .where(TABLE_LOCK_SETTINGS.SCHEMA_NAME.eq(PUBLIC_SCHEMA))
                 .and(TABLE_LOCK_SETTINGS.TABLE_NAME.eq(tableName))
-                .fetchOne(0, Boolean.class);
+                .fetchOne(0, Boolean.class));
     }
 }

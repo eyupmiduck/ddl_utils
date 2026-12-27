@@ -6,6 +6,7 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -29,20 +30,18 @@ class AcquireOperationLockTest extends PostgresTestBase {
         dsl.transaction(tx -> {
             Routines.acquireOperationLock(tx, context, new String[]{key});
             try (Connection other = openTestConnection()) {
-                Boolean acquired = DSL.using(other)
-                        .fetchOne("SELECT pg_catalog.pg_try_advisory_xact_lock(?) AS acquired", lockKey)
+                Boolean acquired = Objects.requireNonNull(DSL.using(other)
+                                .fetchOne("SELECT pg_catalog.pg_try_advisory_xact_lock(?) AS acquired", lockKey))
                         .get("acquired", Boolean.class);
-                assertFalse(Boolean.TRUE.equals(acquired),
-                        "the lock must be held until the transaction ends");
+                assertNotEquals(Boolean.TRUE, acquired, "the lock must be held until the transaction ends");
             }
         });
 
         try (Connection other = openTestConnection()) {
-            Boolean acquired = DSL.using(other)
-                    .fetchOne("SELECT pg_catalog.pg_try_advisory_xact_lock(?) AS acquired", lockKey)
+            Boolean acquired = Objects.requireNonNull(DSL.using(other)
+                            .fetchOne("SELECT pg_catalog.pg_try_advisory_xact_lock(?) AS acquired", lockKey))
                     .get("acquired", Boolean.class);
-            assertTrue(Boolean.TRUE.equals(acquired),
-                    "the lock must be released when the transaction ends");
+            assertEquals(Boolean.TRUE, acquired, "the lock must be released when the transaction ends");
         }
     }
 

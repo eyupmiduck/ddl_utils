@@ -12,7 +12,11 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.*;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -180,7 +184,7 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
     private void awaitWaitingOnRelation(int pid, String table) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
-            Boolean waiting = dsl.fetchOne("""
+            Boolean waiting = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1
                         FROM pg_locks l
@@ -192,7 +196,7 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
                           AND c.relname = ?
                           AND NOT l.granted
                     )
-                    """, pid, PUBLIC_SCHEMA, table).get(0, Boolean.class);
+                    """, pid, PUBLIC_SCHEMA, table)).get(0, Boolean.class);
             if (Boolean.TRUE.equals(waiting)) {
                 return;
             }
@@ -283,14 +287,13 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
                             PUBLIC_SCHEMA, REFERENCED, new String[]{"id"}));
             assertEquals("2D000", failure.sqlState());
 
-            Boolean locked = dsl.fetchOne("""
+            Boolean locked = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1 FROM pg_locks
                         WHERE pid = ? AND relation IN (?, ?) AND locktype = 'relation'
                     )
-                    """, pid, sourceOid, referencedOid).get(0, Boolean.class);
-            assertFalse(Boolean.TRUE.equals(locked),
-                    "the procedure must fail before taking a relation lock on either table");
+                    """, pid, sourceOid, referencedOid)).get(0, Boolean.class);
+            assertNotEquals(Boolean.TRUE, locked, "the procedure must fail before taking a relation lock on either table");
             transaction.rollback();
         }
     }
@@ -648,7 +651,7 @@ class EnsureForeignKeyProcedureTest extends PostgresTestBase {
         assertFalse(constraintExists(PUBLIC_SCHEMA, TARGET, overLong.substring(0, 63)),
                 "no truncated constraint may be created");
 
-        assertSqlState("22023", () -> callEnsureForeignKey("\u00e9".repeat(32)));
+        assertSqlState("22023", () -> callEnsureForeignKey("é".repeat(32)));
     }
 
     /**

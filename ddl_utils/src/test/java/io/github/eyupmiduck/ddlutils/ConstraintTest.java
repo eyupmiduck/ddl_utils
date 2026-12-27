@@ -6,6 +6,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -42,12 +44,12 @@ class ConstraintTest extends PostgresTestBase {
     void rejectsNotNullConstraintOnPg18() {
         assumeServerVersionAtLeast(180000);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + TARGET + " ADD COLUMN note text NOT NULL");
-        String name = dsl.fetchOne("""
+        String name = Objects.requireNonNull(dsl.fetchOne("""
                 SELECT c.conname
                 FROM pg_constraint c
                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[1]
                 WHERE c.conrelid = ?::regclass AND c.contype = 'n' AND a.attname = 'note'
-                """, PUBLIC_SCHEMA + "." + TARGET).get("conname", String.class);
+                """, PUBLIC_SCHEMA + "." + TARGET)).get("conname", String.class);
         assertNotNull(name, "PostgreSQL 18+ must catalogue the NOT NULL constraint");
 
         assertSqlState("0A000", () -> dropConstraint(name));
@@ -351,7 +353,7 @@ class ConstraintTest extends PostgresTestBase {
     @Test
     void rejectsOverLongConstraintNames() {
         String tooLong = "c".repeat(64);
-        String multibyte = "\u00E9".repeat(32); // 64 bytes, 32 characters
+        String multibyte = "é".repeat(32); // 64 bytes, 32 characters
 
         assertSqlState("22023", () -> addCheckConstraint(tooLong, "value > 0"));
         assertSqlState("22023",

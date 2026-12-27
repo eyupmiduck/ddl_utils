@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -301,13 +302,13 @@ class QuotedIdentifierTest extends PostgresTestBase {
     private void awaitRelationLock(int pid, long relationOid, String mode) throws Exception {
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
-            Boolean held = dsl.fetchOne("""
+            Boolean held = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1 FROM pg_locks
                         WHERE pid = ? AND locktype = 'relation'
                           AND relation = ? AND mode = ? AND granted
                     )
-                    """, pid, relationOid, mode).get(0, Boolean.class);
+                    """, pid, relationOid, mode)).get(0, Boolean.class);
             if (Boolean.TRUE.equals(held)) {
                 return;
             }

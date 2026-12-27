@@ -5,6 +5,7 @@ import io.github.eyupmiduck.changelogvalidator.testing.PublishedRelease;
 import io.github.eyupmiduck.changelogvalidator.testing.UpgradeContract;
 
 import java.util.Collection;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -69,9 +70,9 @@ class BaselineUpgradeTest extends UpgradeContract {
             throw new IllegalStateException("managedSchemas() must not be empty");
         }
         String placeholders = String.join(", ", java.util.Collections.nCopies(schemas.size(), "?"));
-        Integer found = upgradeDsl().fetchOne(
+        Integer found = Objects.requireNonNull(upgradeDsl().fetchOne(
                         "SELECT count(*) FROM pg_namespace WHERE nspname IN (" + placeholders + ")",
-                        schemas.toArray())
+                        schemas.toArray()))
                 .get(0, Integer.class);
         assertEquals(schemas.size(), found,
                 () -> "the upgraded database should have the managed schemas " + schemas);

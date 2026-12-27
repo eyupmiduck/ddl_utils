@@ -4,6 +4,8 @@ import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.jooq.exception.DataAccessException;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -29,7 +31,7 @@ class DropExpressionTest extends SingleTableTest {
 
         assertFalse(isGenerated(PUBLIC_SCHEMA, target(), "b"));
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (a, b) VALUES (1, 99)");
-        Integer value = dsl.fetchOne("SELECT b FROM " + PUBLIC_SCHEMA + "." + target()).get(0, Integer.class);
+        Integer value = Objects.requireNonNull(dsl.fetchOne("SELECT b FROM " + PUBLIC_SCHEMA + "." + target())).get(0, Integer.class);
         assertEquals(99, value);
     }
 

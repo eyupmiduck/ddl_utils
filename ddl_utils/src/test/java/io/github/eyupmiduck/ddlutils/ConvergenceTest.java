@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Connection;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.*;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -453,7 +454,7 @@ class ConvergenceTest extends PostgresTestBase {
                     fail("a concurrent worker finished before waiting on the advisory key");
                 }
             }
-            Integer waiting = dsl.fetchOne("""
+            Integer waiting = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT count(*)::int AS waiters
                     FROM pg_locks
                     WHERE locktype = 'advisory'
@@ -461,7 +462,7 @@ class ConvergenceTest extends PostgresTestBase {
                       AND classid = ?::oid
                       AND objid = ?::oid
                       AND NOT granted
-                    """, classId, objectId).get("waiters", Integer.class);
+                    """, classId, objectId)).get("waiters", Integer.class);
             if (waiting != null && waiting >= expected) {
                 return;
             }

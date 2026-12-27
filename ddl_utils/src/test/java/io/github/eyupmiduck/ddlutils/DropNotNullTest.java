@@ -3,6 +3,8 @@ package io.github.eyupmiduck.ddlutils;
 import io.github.eyupmiduck.ddlutils.jooq.ddl_utils_lib.Routines;
 import org.junit.jupiter.api.Test;
 
+import java.util.Objects;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
@@ -39,8 +41,8 @@ class DropNotNullTest extends SingleTableTest {
         dropNotNull("note");
 
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, note) VALUES (1, NULL)");
-        Integer nulls = dsl.fetchOne(
-                        "SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target() + " WHERE note IS NULL")
+        Integer nulls = Objects.requireNonNull(dsl.fetchOne(
+                        "SELECT count(*)::int FROM " + PUBLIC_SCHEMA + "." + target() + " WHERE note IS NULL"))
                 .get(0, Integer.class);
         assertEquals(1, nulls);
     }

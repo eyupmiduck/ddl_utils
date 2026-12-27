@@ -7,6 +7,7 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,7 +50,7 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
      */
     @Test
     void handlesConstraintNameCollidingWithCataloguedNotNullOnPg18() {
-        Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+        Integer version = Objects.requireNonNull(dsl.fetchOne("SELECT current_setting('server_version_num')::int"))
                 .get(0, Integer.class);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target() + " ADD COLUMN c text NOT NULL");
         String name = target() + "_c_not_null";
@@ -140,7 +141,7 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
         assertFalse(constraintExists(PUBLIC_SCHEMA, target(), overLong.substring(0, 63)),
                 "no truncated constraint may be created");
 
-        assertSqlState("22023", () -> callEnsureCheckConstraint("\u00e9".repeat(32), "value > 0"));
+        assertSqlState("22023", () -> callEnsureCheckConstraint("é".repeat(32), "value > 0"));
     }
 
     /**
@@ -229,14 +230,13 @@ class EnsureCheckConstraintProcedureTest extends SingleTableTest {
                             PUBLIC_SCHEMA, target(), "positive", "value > 0"));
             assertEquals("2D000", failure.sqlState());
 
-            Boolean locked = dsl.fetchOne("""
+            Boolean locked = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1 FROM pg_locks
                         WHERE pid = ? AND relation = ? AND locktype = 'relation'
                     )
-                    """, pid, tableOid).get(0, Boolean.class);
-            assertFalse(Boolean.TRUE.equals(locked),
-                    "the procedure must fail before taking a relation lock on the target");
+                    """, pid, tableOid)).get(0, Boolean.class);
+            assertNotEquals(Boolean.TRUE, locked, "the procedure must fail before taking a relation lock on the target");
             transaction.rollback();
         }
     }

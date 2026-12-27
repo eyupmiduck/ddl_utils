@@ -7,6 +7,7 @@ import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Connection;
+import java.util.Objects;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -84,7 +85,7 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
      */
     @Test
     void isIdempotentWithMultibyteColumnName() {
-        String column = "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9";
+        String column = "éééééééééééé";
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD COLUMN \"" + column + "\" text");
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target() + " (id, \"" + column + "\") VALUES (1, 'a')");
@@ -104,7 +105,7 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
      */
     @Test
     void recoversFromPartialFailureWithMultibyteColumnName() {
-        String column = "\u00e9".repeat(12);
+        String column = "é".repeat(12);
         dsl.execute("ALTER TABLE " + PUBLIC_SCHEMA + "." + target()
                 + " ADD COLUMN \"" + column + "\" text");
         dsl.execute("INSERT INTO " + PUBLIC_SCHEMA + "." + target()
@@ -575,14 +576,13 @@ class EnsureNotNullProcedureTest extends SingleTableTest {
                             PUBLIC_SCHEMA, target(), "note"));
             assertEquals("2D000", failure.sqlState());
 
-            Boolean locked = dsl.fetchOne("""
+            Boolean locked = Objects.requireNonNull(dsl.fetchOne("""
                     SELECT EXISTS (
                         SELECT 1 FROM pg_locks
                         WHERE pid = ? AND relation = ? AND locktype = 'relation'
                     )
-                    """, pid, tableOid).get(0, Boolean.class);
-            assertFalse(Boolean.TRUE.equals(locked),
-                    "the procedure must fail before taking a relation lock on the target");
+                    """, pid, tableOid)).get(0, Boolean.class);
+            assertNotEquals(Boolean.TRUE, locked, "the procedure must fail before taking a relation lock on the target");
             transaction.rollback();
         }
     }

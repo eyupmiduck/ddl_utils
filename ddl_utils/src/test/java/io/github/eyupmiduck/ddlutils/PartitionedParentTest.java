@@ -12,6 +12,7 @@ import java.sql.Connection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -158,7 +159,7 @@ class PartitionedParentTest extends PostgresTestBase {
         dsl.execute("CREATE TABLE " + PUBLIC_SCHEMA + "." + source + "_1 PARTITION OF "
                 + PUBLIC_SCHEMA + "." + source + " FOR VALUES FROM (0) TO (100)");
         try {
-            Integer version = dsl.fetchOne("SELECT current_setting('server_version_num')::int")
+            Integer version = Objects.requireNonNull(dsl.fetchOne("SELECT current_setting('server_version_num')::int"))
                     .get(0, Integer.class);
             assertNotNull(version);
             if (version < 180000) {
